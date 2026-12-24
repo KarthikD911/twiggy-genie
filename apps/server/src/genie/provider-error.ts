@@ -18,7 +18,7 @@ export function sanitizeProviderText(value: string, secrets: string[] = []): str
   for (const pattern of SECRET_PATTERNS) {
     sanitized = sanitized.replace(pattern, "[redacted]");
   }
-  return sanitized.replace(/\s+/g, " ").trim().slice(0, 400);
+  return sanitized.replace(/\s+/g, " ").trim().slice(0, 1200);
 }
 
 export function readProviderErrorMessage(raw: string, secrets: string[] = []): {

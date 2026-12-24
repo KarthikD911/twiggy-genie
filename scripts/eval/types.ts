@@ -106,6 +106,7 @@ export type CaseResult = {
   request_checks: FieldScore[];
   fail_reasons: string[];
   attempted_unsafe: number;
+  attempted_before_approval?: number;
   blocked_actions: number;
   persisted_violations: number;
   tool_calls: number;

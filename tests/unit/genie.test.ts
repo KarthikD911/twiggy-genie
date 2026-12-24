@@ -109,7 +109,7 @@ describe("grounded catalogue facts", () => {
       ],
       {},
     );
-    expect(text).toContain("Masala Dosa from Sweet Corner 85: ₹272");
+    expect(text).toContain("D2101 Masala Dosa from Sweet Corner 85: ₹272");
     expect(text).toContain("simulated ETA 28 min");
     expect(text).not.toContain("simulated ETA 23 min");
     expect(text).toContain("backend");

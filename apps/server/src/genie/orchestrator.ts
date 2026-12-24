@@ -19,6 +19,7 @@ import { mergeConstraints } from "./constraints.js";
 import { clarifyingQuestion, requestNeedsClarification } from "./clarification.js";
 import { getDishOfferForUser } from "../commerce/menu.js";
 import {
+  ambiguousDuplicateDish,
   applyConstraintArgs,
   dishConstraintFailure,
   formatGroundedPreview,
@@ -28,6 +29,7 @@ import {
   type VerifiedRecommendation,
 } from "./grounding.js";
 import type { LlmUsage } from "./llm.js";
+import { pacedChatTimeoutMs } from "./rate-limit.js";
 
 export type GenieEvent =
   | { type: "status"; status: ConversationStatus }
@@ -227,7 +229,10 @@ async function executeAllowedTool(
       offer && state.constraints.query && !offer.name.toLowerCase().includes(state.constraints.query.toLowerCase())
         ? `${offer.name} does not match the requested ${state.constraints.query}. The item was not added.`
         : null;
-    const failure = offer ? queryMismatch ?? dishConstraintFailure(offer, quantity, state.constraints) : null;
+    const duplicateFailure = offer ? ambiguousDuplicateDish(offer, context.recommendations) : null;
+    const failure = offer
+      ? queryMismatch ?? duplicateFailure ?? dishConstraintFailure(offer, quantity, state.constraints)
+      : null;
     if (failure) {
       emit({
         type: "tool",
@@ -489,7 +494,11 @@ export async function runGenieTurn(input: {
   const provider = input.provider ?? createConfiguredLlmProvider();
   const history = await listConversationMessages(input.db, conversation.id);
   const controller = new AbortController();
-  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? env.llmTimeoutMs);
+  const timeoutMs = pacedChatTimeoutMs(
+    Number(process.env.LLM_TIMEOUT_MS ?? env.llmTimeoutMs),
+    env.genieMaxToolCalls,
+    env.llmMaxRequestsPerMinute,
+  );
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   try {

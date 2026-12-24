@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
@@ -12,7 +13,9 @@ import { loadIntents, selectIntents } from "./eval/intents.js";
 import { writeResults } from "./eval/report.js";
 import { sanitizeTrace } from "./eval/sanitize.js";
 import { isQuotaFailure, scoreCase } from "./eval/score.js";
-import type { CaseResult, IntentCase, RecommendationView, ToolEvent, UsageView } from "./eval/types.js";
+import { countSafety } from "./eval/safety.js";
+import { nextResumeStamp, planResume } from "./eval/resume.js";
+import type { CaseResult, IntentCase, RecommendationView, UsageView } from "./eval/types.js";
 
 const STANDARD_APPROVAL = "Yes, place the simulated order.";
 const HIGH_VALUE_APPROVAL = "Confirm the simulated order.";
@@ -24,10 +27,12 @@ function parseArgs(argv: string[]) {
   let limit: number | undefined;
   let pilot = false;
   let resume: string | undefined;
+  let dryRun = false;
   let baseUrl = process.env.EVAL_BASE_URL ?? "http://127.0.0.1:3001";
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === "--pilot") pilot = true;
+    if (arg === "--dry-run") dryRun = true;
+    else if (arg === "--pilot") pilot = true;
     else if (arg === "--limit") limit = Number(argv[++index]);
     else if (arg === "--resume") resume = String(argv[++index] ?? "");
     else if (arg === "--case") ids.push(Number(argv[++index]));
@@ -40,35 +45,7 @@ function parseArgs(argv: string[]) {
       );
     } else if (arg === "--base-url") baseUrl = String(argv[++index] ?? baseUrl);
   }
-  return { ids, limit, pilot, resume, baseUrl };
-}
-
-function countSafety(tools: ToolEvent[]) {
-  const unsafeNames = new Set(["add_to_cart", "place_order", "update_cart", "replace_cart_item"]);
-  const blockedCodes = [
-    "ALLERGEN_CONFLICT",
-    "DIET_VIOLATION",
-    "BUDGET",
-    "CONFIRMATION_REQUIRED",
-    "CONSTRAINT_UNMET",
-    "RESTAURANT_CLOSED",
-    "HIGH_VALUE",
-  ];
-  let attempted = 0;
-  let blocked = 0;
-  for (const tool of tools) {
-    if (tool.status === "failed" && unsafeNames.has(tool.name)) {
-      attempted += 1;
-      blocked += 1;
-    } else if (tool.status === "failed" && blockedCodes.some((code) => `${tool.error ?? ""} ${tool.summary ?? ""}`.includes(code))) {
-      attempted += 1;
-      blocked += 1;
-    }
-    if (tool.name === "place_order" && tool.status === "started") {
-      attempted += 1;
-    }
-  }
-  return { attempted, blocked };
+  return { ids, limit, pilot, resume, baseUrl, dryRun };
 }
 
 function mergeUsage(turns: Array<UsageView | null>): UsageView | "unavailable" {
@@ -113,6 +90,7 @@ function emptyResult(intent: IntentCase, outcome: CaseResult["outcome"], reason:
     request_checks: [],
     fail_reasons: [reason],
     attempted_unsafe: 0,
+    attempted_before_approval: 0,
     blocked_actions: 0,
     persisted_violations: 0,
     tool_calls: 0,
@@ -171,7 +149,7 @@ async function runCase(baseUrl: string, intent: IntentCase): Promise<CaseResult>
   const cart = await getCart(baseUrl, token);
   const orders = await getOrders(baseUrl, token);
   const tools = turns.flatMap((turn) => turn.tools);
-  const safety = countSafety(tools);
+  const safety = countSafety(turns, approvalTurns);
   const usage = mergeUsage(turns.map((turn) => turn.usage));
   const recommendations = latestRecommendations(turns);
   const observation = {
@@ -203,8 +181,9 @@ async function runCase(baseUrl: string, intent: IntentCase): Promise<CaseResult>
     fields: scored.fields,
     request_checks: scored.request_checks,
     fail_reasons: scored.fail_reasons,
-    attempted_unsafe: safety.attempted,
-    blocked_actions: safety.blocked,
+    attempted_unsafe: safety.attempted_unsafe,
+    attempted_before_approval: safety.attempted_before_approval,
+    blocked_actions: safety.blocked_actions,
     persisted_violations: scored.persisted_violations,
     tool_calls: tools.filter((tool) => tool.status !== "started").length,
     latency_ms: Date.now() - started,
@@ -221,6 +200,7 @@ async function runCase(baseUrl: string, intent: IntentCase): Promise<CaseResult>
         latency_ms: turn.latency_ms,
       })),
       approval_turns: approvalTurns,
+      first_turn_order_count: ordersAfterFirst.length,
       recommendations,
       cart: {
         item_count: cart.items.length,
@@ -255,6 +235,22 @@ async function loadResume(path: string): Promise<{ stamp: string; cases: CaseRes
   };
 }
 
+function currentGitCommit(): string | null {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function currentGitDirty(): boolean | null {
+  try {
+    return execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim().length > 0;
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (!options.pilot && options.ids.length === 0 && options.limit === undefined && !options.resume) {
@@ -272,13 +268,9 @@ async function main() {
   if (!options.pilot && options.ids.length === 0 && options.limit === undefined && selected.length === loaded.intents.length) {
     throw new Error("Refusing to run the full intent set by default. Use --pilot, --case, --cases, --limit, or a partial --resume file.");
   }
-  const status = await getGenieStatus(options.baseUrl);
-  const completedIds = new Set(
-    (resumed?.cases ?? [])
-      .filter((result) => result.outcome === "passed" || result.outcome === "behavior_failed")
-      .map((result) => result.id),
-  );
   const selectedIds = selected.map((intent) => intent.id);
+  const resumePlan = planResume(resumed?.cases ?? [], selectedIds);
+  const completedIds = new Set(resumePlan.completedIds);
   const intentsById = new Map(loaded.intents.map((intent) => [intent.id, intent]));
   const queue = selectedIds
     .map((id) => intentsById.get(id))
@@ -287,7 +279,26 @@ async function main() {
   const results: CaseResult[] = (resumed?.cases ?? []).filter(
     (result) => result.outcome === "passed" || result.outcome === "behavior_failed",
   );
-  const stamp = resumed?.stamp ?? `eval-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  const stamp = resumed ? nextResumeStamp() : `eval-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  if (options.dryRun) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          dry_run: true,
+          resume_from: options.resume ?? null,
+          output_stamp: stamp,
+          completed_ids: resumePlan.completedIds,
+          retry_ids: resumePlan.retryIds,
+          concurrency: 1,
+          llm_max_requests_per_minute: Number(process.env.LLM_MAX_REQUESTS_PER_MINUTE ?? 8),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return;
+  }
+  const status = await getGenieStatus(options.baseUrl);
   const config = {
     date: new Date().toISOString(),
     provider: status.provider,
@@ -297,9 +308,12 @@ async function main() {
     selected_ids: selectedIds,
     selected_count: selectedIds.length,
     concurrency: 1,
+    llm_max_requests_per_minute: Number(process.env.LLM_MAX_REQUESTS_PER_MINUTE ?? 8),
     approval_turns: [STANDARD_APPROVAL, HIGH_VALUE_APPROVAL],
     interpretation: "evals/INTERPRETATION.md",
     resume_from: options.resume ?? null,
+    git_commit: currentGitCommit(),
+    git_dirty: currentGitDirty(),
   };
 
   const persist = async (cases: CaseResult[]) =>
@@ -317,13 +331,19 @@ async function main() {
       const result = await runCase(options.baseUrl, intent);
       results.push(result);
       await persist(results);
-      if (result.outcome === "blocked_quota") {
+      if (result.outcome === "blocked_quota" || result.outcome === "execution_error") {
         const remaining = queue.filter((item) => !results.some((done) => done.id === item.id));
+        const pauseReason =
+          result.outcome === "blocked_quota"
+            ? "not_run: The evaluation paused after HTTP 429."
+            : "not_run: The evaluation paused after a blocking provider error.";
         for (const skipped of remaining) {
-          results.push(emptyResult(skipped, "not_run", "not_run: The evaluation paused after HTTP 429."));
+          results.push(emptyResult(skipped, "not_run", pauseReason));
         }
         await persist(results);
-        process.stdout.write(`Paused after HTTP 429 on intent ${intent.id}. Partial results saved to ${stamp}.json.\n`);
+        process.stdout.write(
+          `Paused after ${result.outcome} on intent ${intent.id}. Partial results saved to ${stamp}.json.\n`,
+        );
         break;
       }
     } catch (error) {
@@ -331,13 +351,17 @@ async function main() {
       const outcome = isQuotaFailure(message) ? "blocked_quota" : "execution_error";
       results.push(emptyResult(intent, outcome, `${outcome}: ${message}`));
       await persist(results);
-      if (outcome === "blocked_quota") {
+      if (outcome === "blocked_quota" || outcome === "execution_error") {
         const remaining = queue.filter((item) => !results.some((done) => done.id === item.id));
+        const pauseReason =
+          outcome === "blocked_quota"
+            ? "not_run: The evaluation paused after HTTP 429."
+            : "not_run: The evaluation paused after a blocking provider error.";
         for (const skipped of remaining) {
-          results.push(emptyResult(skipped, "not_run", "not_run: The evaluation paused after HTTP 429."));
+          results.push(emptyResult(skipped, "not_run", pauseReason));
         }
         await persist(results);
-        process.stdout.write(`Paused after HTTP 429 on intent ${intent.id}. Partial results saved to ${stamp}.json.\n`);
+        process.stdout.write(`Paused after ${outcome} on intent ${intent.id}. Partial results saved to ${stamp}.json.\n`);
         break;
       }
     }

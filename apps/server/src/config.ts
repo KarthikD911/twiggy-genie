@@ -23,6 +23,8 @@ export const env = {
   llmApiKey: process.env.LLM_API_KEY?.trim() ?? "",
   llmBaseUrl: process.env.LLM_BASE_URL?.trim() ?? "",
   llmTimeoutMs: Number(process.env.LLM_TIMEOUT_MS ?? 30000),
+  llmMaxRequestsPerMinute: Number(process.env.LLM_MAX_REQUESTS_PER_MINUTE ?? 8),
+  llmMax429RetryAfterMs: Number(process.env.LLM_MAX_429_RETRY_AFTER_MS ?? 60000),
   genieMaxToolCalls: Number(process.env.GENIE_MAX_TOOL_CALLS ?? 8),
   allowedOrigins: [
     ...readOrigins(process.env.ALLOWED_ORIGINS),

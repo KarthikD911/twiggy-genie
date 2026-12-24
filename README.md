@@ -151,6 +151,8 @@ npm run eval -- --cases 1,3,4
 npm run eval -- --resume evals/results/<stamp>.json
 ```
 
+Live evaluation paces Gemini requests at no more than 8 per minute by default, including multiple model calls inside one case. HTTP 429 is retried at most once, and only when a valid `Retry-After` value is present.
+
 `npm run eval` refuses to start all 40 cases unless you pass `--limit 40` or an explicit case list. If Gemini returns HTTP 429, the evaluator pauses, saves partial results, and can resume without rerunning completed cases. Do not start the full live set until quota and cost are acceptable.
 
 Scoring rules are in [evals/INTERPRETATION.md](evals/INTERPRETATION.md). The 2026-12-24 pilot used Gemini `gemini-3.5-flash-lite` on the local server:

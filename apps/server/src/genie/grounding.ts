@@ -103,7 +103,7 @@ export function formatGroundedRecommendations(
   const lines = cards.map((card) => {
     const allergens = card.allergens.length > 0 ? card.allergens.join(", ") : "none listed";
     const diet = `${card.veg_type}${card.jain_friendly ? ", Jain-friendly" : ""}`;
-    return `- ${card.name} from ${card.restaurant_name}: ₹${card.price}, ${diet}, spice ${card.spice_level}, allergens: ${allergens}, simulated ETA ${card.delivery_eta_minutes} min`;
+    return `- ${card.dish_id} ${card.name} from ${card.restaurant_name}: ₹${card.price}, ${diet}, spice ${card.spice_level}, allergens: ${allergens}, simulated ETA ${card.delivery_eta_minutes} min`;
   });
 
   return [
@@ -130,6 +130,19 @@ export function formatGroundedPreview(preview: Record<string, unknown>): string 
     `Simulated ETA ${String(eta)} min to ${addressText}. This is a simulated estimate, not live traffic.`,
     `Reply "yes, place the order" if you want me to place it.`,
   ].join("\n");
+}
+
+export function ambiguousDuplicateDish(
+  offer: { id?: string; dish_id?: string; name: string },
+  recommendations: Array<Pick<VerifiedRecommendation, "dish_id" | "name">>,
+): string | null {
+  const dishId = String(offer.dish_id ?? offer.id ?? "");
+  if (!dishId || recommendations.length === 0) return null;
+  if (recommendations.some((card) => card.dish_id === dishId)) return null;
+  const sameName = recommendations.filter((card) => card.name === offer.name);
+  if (sameName.length === 0) return null;
+  const choices = sameName.map((card) => card.dish_id).join(", ");
+  return `${offer.name} matches more than one catalogue dish. Please choose the exact dish ID before I add it. Shown matching IDs: ${choices}. Requested ID ${dishId} was not added.`;
 }
 
 export function dishConstraintFailure(

@@ -87,7 +87,7 @@ LLM_MODEL=gemini-helium
 LLM_API_KEY=YOUR_GEMINI_API_KEY
 ```
 
-`LLM_BASE_URL` may stay empty for Gemini. Live evaluation uses `npm run eval -- --pilot` and scores cart and order state after `/api/chat`. A quota error pauses the run; resume with `npm run eval -- --resume evals/results/<stamp>.json`.
+`LLM_BASE_URL` may stay empty for Gemini. Live evaluation uses `npm run eval -- --pilot` and scores cart and order state after `/api/chat`. A quota error pauses the run; resume with `npm run eval -- --resume evals/results/<stamp>.json`. The model client defaults to 8 requests per minute and retries HTTP 429 at most once when `Retry-After` is valid.
 
 ## MCP
 
