@@ -1,0 +1,106 @@
+# Twiggy Genie API notes
+
+## Auth
+
+- `POST /api/auth/signup`
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
+- `GET /api/profile`
+- `PATCH /api/profile`
+- `POST /api/profile/budget-requests`
+- `POST /api/profile/budget-requests/confirm`
+
+Authenticated routes require:
+
+```http
+Authorization: Bearer TOKEN
+```
+
+The server reads the user from the token. A `user_id` in the request body is ignored.
+
+`PATCH /api/profile` can lower a budget immediately. Raising a budget returns `BUDGET_APPROVAL_REQUIRED` until the two-step approval is confirmed.
+
+## Evaluation token
+
+```http
+POST /api/eval/token
+```
+
+Request:
+
+```json
+{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+```
+
+Response:
+
+```json
+{"token":"..."}
+```
+
+Each call creates a new evaluation user. If `budget` is omitted, the default is ₹1000.
+
+## Catalogue and cart
+
+- `GET /api/restaurants`
+- `GET /api/restaurants/:id/menu` with optional `max_eta_minutes`. Each dish ETA uses that dish’s preparation time plus the documented travel formula.
+- `GET /api/cart`
+- `POST /api/cart/items` with `{ "dish_id": "D0005", "quantity": 1 }`
+- `PATCH /api/cart/items/:id` with `{ "quantity": 2 }`
+- `DELETE /api/cart/items/:id`
+- `POST /api/cart/items/:id/replace` with `{ "dish_id": "D0003", "quantity": 1 }`
+
+Genie Guard checks run on the server for diet, listed allergens, closed restaurants, quantity, cart total, and ownership.
+
+## Orders
+
+- `POST /api/orders/preview`
+- `POST /api/orders` with `{ "confirmation_id": "..." }`
+- `GET /api/orders/safety-receipt`
+- `GET /api/orders`
+- `GET /api/orders/:id`
+- `POST /api/orders/:id/cancel`
+
+Preview never creates an order. Placement requires a valid confirmation ID. Orders above ₹2,000 need a second confirmation ID.
+
+`GET /api/orders/safety-receipt` returns server-evaluated checkout checks for the authenticated cart. An empty cart is `not_evaluated`. Confirmation stays `awaiting` until the customer confirms.
+
+Cancellation is allowed only while status is `PLACED` or `ACCEPTED`.
+
+## Genie and Smart Basket
+
+- `GET /api/genie/status`
+- `POST /api/smart-basket`
+- `GET /api/conversations`
+- `GET /api/conversations/:id`
+- `POST /api/chat` with `{ "message": "Find a vegetarian dosa", "conversation_id": "optional" }`
+
+`POST /api/chat` returns `text/event-stream`. If the LLM is not configured, the stream reports `LLM_NOT_CONFIGURED`. If the provider fails, the stream reports a sanitized `LLM_PROVIDER_ERROR`. Scripted replies are for development and automated checks only.
+
+Supported `LLM_PROVIDER` values: `openai`, `groq`, `openrouter`, `gemini`, `openai-compatible`.
+
+Gemini example, with a placeholder key:
+
+```text
+LLM_PROVIDER=gemini
+LLM_MODEL=gemini-helium
+LLM_API_KEY=YOUR_GEMINI_API_KEY
+```
+
+`LLM_BASE_URL` may stay empty for Gemini. Live evaluation uses `npm run eval -- --pilot` and scores cart and order state after `/api/chat`. A quota error pauses the run; resume with `npm run eval -- --resume evals/results/<stamp>.json`.
+
+## MCP
+
+- `POST /mcp`
+
+See [MCP.md](MCP.md).
+
+## Error shape
+
+```json
+{
+  "error": "ALLERGEN_CONFLICT",
+  "message": "This item contains a listed allergen in your profile.",
+  "details": { "allergens": ["peanut"] }
+}
+```

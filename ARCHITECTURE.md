@@ -1,0 +1,137 @@
+# Architecture
+
+Twiggy Genie is a TypeScript monorepo:
+
+- `apps/web` — Vite React product workspace: chat, Discover, cart, Safety Receipt, orders, profile, and Genie Connect
+- `apps/server` — Express REST API, MCP Streamable HTTP server, and Genie orchestrator
+- `packages/shared` — cities, diet/allergen aliases, money, ETA helpers
+- `packages/contracts` — Zod request/response schemas
+- `packages/database` — Drizzle schema, migrations, dataset validation, seed
+
+PostgreSQL is the source of truth for catalogue, users, carts, confirmations, orders, and conversations.
+
+## Trust boundary
+
+The AI proposes. The commerce engine validates. The customer authorizes.
+
+REST routes and MCP tools call the same server modules:
+
+- auth and profile
+- Genie Guard
+- cart
+- menu and restaurant search
+- Smart Basket ranking
+- order preview, placement, tracking, and cancellation
+
+Genie does not write cart or order rows directly. It uses an authenticated MCP client against `/mcp` with the user's bearer token.
+
+Clients cannot override identity, catalogue prices, saved diet, or saved allergens.
+
+## Checkout
+
+`preview_order` validates the authenticated user's cart and issues a cryptographically random confirmation ID. Only a hash of that ID is stored.
+
+The confirmation is bound to:
+
+- user
+- cart ID and version
+- cart contents, quantities, catalogue prices, and restaurant availability
+- validated total
+- address fingerprint
+- profile version
+- expiry
+- confirmation stage (`standard` or `high_value`)
+
+Cart, address, profile, price, or availability changes invalidate unused confirmations. Placement rechecks diet, allergens, closed restaurants, budget, and totals.
+
+`place_order` requires a valid unused confirmation. Missing, invalid, expired, stale, and cross-user IDs are rejected. Placement locks the confirmation and cart rows, writes order item and price snapshots, consumes the confirmation, and clears the cart in one transaction.
+
+If the same user retries a confirmation that already created an order, the server returns that existing order instead of creating another one.
+
+Orders above ₹2,000 use a second confirmation stage. The first placement attempt consumes the preview confirmation and returns a new high-value confirmation ID without creating an order.
+
+Raising the saved budget is a separate authenticated two-step approval. A higher budget does not skip the ₹2,000 confirmation.
+
+A confirmation ID proves that an authenticated client received a preview. It does not prove that a human approved the order. External MCP clients must obtain consent themselves.
+
+## Genie agent
+
+Genie keeps trusted conversation state separately from model text:
+
+- status such as `AWAITING_CONFIRMATION`
+- active constraints
+- cart version
+- pending preview and confirmation ID, stored server-side
+- approval flags
+
+The model may discover and call MCP tools, except `place_order`. The orchestrator calls `place_order` only after an authenticated user message or explicit UI approval of the current unchanged preview.
+
+If the first food request is genuinely vague, such as “something nice”, the server asks one clarifying question and does not search. A request that already names a dish, cuisine, restaurant, spice level, budget, or ETA still goes to the catalogue tools. An explicit “spicy” request sets a minimum dish `spice_level` of 3, injects that filter into search and menu calls, and ranks remaining dishes by spice. Diet, allergens, total budget, and ETA stay hard constraints. Search also keeps scanning city restaurants until it finds dishes that meet those filters, instead of stopping at the first restaurant page.
+
+Modified approvals such as “Yes, but make it two” are treated as cart changes. Pending approvals are cleared when the cart, constraints, profile, address, price, or availability change.
+
+For totals above ₹2,000, Genie shows the high-value warning and waits for a second user approval before using the new confirmation ID.
+
+Restaurant descriptions are omitted from MCP payloads. Tool results are wrapped as untrusted data before they are returned to the model.
+
+If `LLM_PROVIDER`, `LLM_MODEL`, or `LLM_API_KEY` is missing, Genie reports that configuration is missing and does not pretend a model ran.
+
+Genie talks to models through an OpenAI-compatible chat-completions client. Supported providers are `openai`, `groq`, `openrouter`, `gemini`, and `openai-compatible`. Gemini uses `https://generativelanguage.googleapis.com/v1beta/openai`.
+
+For Gemini and other providers that return extra tool-call metadata, the client:
+
+- preserves `tool_calls[].extra_content`, including `google.thought_signature`, exactly as returned
+- replays that metadata on the next request
+- sends tool results with both `tool_call_id` and the tool `name`
+- assembles streamed tool-call fragments by index or id
+- returns `LLM_TOOL_CALL_AMBIGUOUS` if multiple streamed calls cannot be distinguished, instead of merging them
+
+These provider details do not change the approval gates. `place_order` stays unavailable to the model until the authenticated user approves the current preview. High-value orders still need a second approval.
+
+## Smart Basket
+
+Smart Basket applies hard constraints first: city, open restaurants, saved diet, listed allergens, budget, requested ETA, and explicit filters.
+
+It then ranks remaining dishes with a documented formula:
+
+- 35% intent relevance
+- 20% rating
+- 20% ETA convenience
+- 15% spice match
+- 10% budget efficiency
+
+Ties break by dish ID. Weights can be overridden with `SMART_BASKET_WEIGHT_*` environment variables.
+
+If no exact match exists, Smart Basket says so and does not relax diet or allergen restrictions.
+
+## Order simulator
+
+Orders move through:
+
+`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`
+
+`CANCELLED` is a separate terminal state. Cancellation is allowed only in `PLACED` or `ACCEPTED`.
+
+Status is reconciled from persisted timestamps and configurable demo delays, then written to order status history. Delivery ETA is calculated separately from restaurant preparation time and distance.
+
+## MCP
+
+`/mcp` uses the official MCP SDK Streamable HTTP transport in stateless mode. Authentication is checked on every request. Session IDs are not used as credentials.
+
+## Seed behaviour
+
+`npm run db:seed` upserts restaurants and dishes by original ID. It does not delete users, carts, confirmations, orders, or conversations, and it does not rewrite stored order snapshots.
+
+Existing cart lines still point at dish IDs. Later preview or placement re-reads current catalogue prices and `is_open`. If a reseed changes a price or closes a restaurant, a pending confirmation can become stale and checkout can fail until the cart is reviewed again.
+
+## Not built yet
+
+The Safety Receipt is built on the server from the current cart, profile, restaurant, address, and confirmation state. Empty carts are `not_evaluated`. The web workspace reads that receipt and the live cart from the API.
+
+Genie Connect documents the local MCP endpoint, bearer-token auth, required tools, and Inspector setup. It is not a full OAuth integration.
+
+Order tracking in the UI currently polls `GET /api/orders/:id`. Authenticated SSE tracking is unfinished.
+
+The evaluation harness reads `data/intents.json`, creates a fresh `/api/eval/token` user for each case, and scores authoritative cart and order state after real `/api/chat` turns. Strict expected-field results are stored separately from availability-aware notes, labelled spice and ETA request checks, and outcome categories: passed, behavior failed, blocked by provider quota, execution error, and not run. HTTP 429 pauses the run and writes partial results that `--resume` can continue.
+
+Live SSE order tracking, preference memory, Hinglish as a dedicated product feature, voice, the evaluation showcase, the full 40-case live evaluation, deployment, and a public GitHub repository are later work. Genie can already reply in Hinglish if the model does, but that is not a finished Hinglish milestone. The scripted provider is for development and automated checks only.

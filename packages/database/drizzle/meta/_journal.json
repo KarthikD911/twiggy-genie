@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798072438448,
+      "tag": "0000_amusing_molecule_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798074881724,
+      "tag": "0001_wonderful_unicorn",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798075685317,
+      "tag": "0002_fuzzy_mentallo",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798076279088,
+      "tag": "0003_reflective_giant_girl",
+      "breakpoints": true
+    }
+  ]
+}
