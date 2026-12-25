@@ -2,7 +2,7 @@
 
 Twiggy Genie is a TypeScript monorepo:
 
-- `apps/web` — Vite React product workspace: chat, Discover, cart, Safety Receipt, orders, profile, and Genie Connect
+- `apps/web` — Vite React product workspace: chat, Discover, cart, Safety Receipt, orders, profile, Genie Connect, and the evaluation showcase
 - `apps/server` — Express REST API, MCP Streamable HTTP server, and Genie orchestrator
 - `packages/shared` — cities, diet/allergen aliases, money, ETA helpers
 - `packages/contracts` — Zod request/response schemas
@@ -144,6 +144,10 @@ Genie accepts English, Hindi, and Hinglish. Server parsers extract budget, ETA, 
 
 Preference memory is derived only from the authenticated user’s delivered simulated orders. It can suggest a previously ordered dish or cuisine after rechecking current restaurant availability, diet, allergens, budget, and price. It never adds an item or places an order by itself. Users can opt out or clear memory. One user cannot read another user’s memory.
 
+## Evaluation showcase
+
+`GET /api/evaluation/showcase` is a public read-only endpoint. It loads the committed sanitized file `evals/showcase-summary.json`. The 25-case numbers are derived from the saved combined evaluation artifact. Raw traces stay gitignored and are not copied into the Docker image. If the sanitized file is missing, the endpoint returns an honest empty state.
+
 ## Not built yet
 
-Voice, the evaluation showcase, and the full 40-case live evaluation are later work. The scripted provider is for development and automated checks only.
+Voice and the full 40-case live evaluation are later work. The scripted provider is for development and automated checks only.

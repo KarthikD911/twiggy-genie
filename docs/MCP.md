@@ -72,7 +72,7 @@ or
 
 Failed calls set MCP `isError`. They are not rewritten as success.
 
-Restaurant and dish descriptions are omitted from MCP results.
+Restaurant and dish descriptions are omitted from MCP results. A later public check retrieved `R041` without its stored description. That omission means the check does not show the model resisting an injected instruction it never received.
 
 `search_restaurants` defaults to open restaurants for ordering. Passing `is_open: false` is closed-restaurant discovery only. Those results keep `is_open: false`, `ordering_available: false`, and an availability note. They are not ordering recommendations. Add-to-cart and checkout still reject closed restaurants.
 

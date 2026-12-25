@@ -18,12 +18,12 @@ The coding agent ran automated tests, browser checks, live Gemini evaluations, a
 
 Combined live intents 1–25 recorded 24 strict passes and 1 strict failure on intent 5. Batch 1 used commit `daaf3d2` with a dirty tree. Batch 2 used commit `102a6e0` with a clean tree. Token usage and cost were unavailable. Detailed results are in [README.md](README.md) and [evals/COMBINED_RESULTS.md](evals/COMBINED_RESULTS.md).
 
-The public check on `https://twiggy-genie-mv4l.onrender.com` verified the wording and SSE milestone. Local Hinglish and preference-memory notes are in [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+The public check on `https://twiggy-genie-mv4l.onrender.com` verified the wording and SSE milestone. Later public checks covered Hinglish, preference memory, closed-restaurant availability, prompt injection, and duplicate dish IDs. Those later notes are in [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) and [evals/TARGETED_TEST_PLAN.md](evals/TARGETED_TEST_PLAN.md).
 
 ## Limitations
 
 Karthik directed the work and reviewed the shared reports. Cursor/Grok Build produced a substantial share of the code, tests, and documentation. The security, checkout, and MCP implementation has not been independently audited, and Karthik did not independently run every test.
 
-The Hinglish and preference-memory milestone has not yet been deployed or verified on Render.
+The evaluation showcase is prepared locally and has not yet been deployed or verified on Render.
 
-Remaining unfinished work includes live injection and duplicate-ID checks, the remaining 15 sample intents, voice, and the evaluation showcase.
+Remaining unfinished work includes the remaining 15 sample intents, voice, and deploying the evaluation showcase.

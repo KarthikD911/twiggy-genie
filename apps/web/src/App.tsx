@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { HealthResponse } from "@twiggy/contracts";
 import { api, apiUrl, maskToken, readToken, streamChat, streamOrderEvents, writeToken } from "./api";
+import { EvaluationPage } from "./EvaluationPage";
 import { visibleOrderingRecommendations } from "./recommendations";
 import type {
   Cart,
@@ -101,6 +102,7 @@ export function App() {
   const [providerError, setProviderError] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "signup">("signup");
+  const [publicEvaluation, setPublicEvaluation] = useState(false);
   const [trackingMode, setTrackingMode] = useState<"sse" | "polling" | null>(null);
   const [memory, setMemory] = useState<PreferenceMemory | null>(null);
 
@@ -530,6 +532,17 @@ export function App() {
     [orders, activeOrderId],
   );
 
+  if (!signedIn && publicEvaluation) {
+    return (
+      <main className="mx-auto min-h-screen max-w-5xl px-5 py-10">
+        <button className="text-sm underline" onClick={() => setPublicEvaluation(false)}>
+          Back to sign in
+        </button>
+        <EvaluationPage />
+      </main>
+    );
+  }
+
   if (!signedIn) {
     return (
       <main className="mx-auto flex min-h-screen max-w-xl flex-col gap-6 px-5 py-10">
@@ -571,6 +584,9 @@ export function App() {
           <button className="underline" disabled={busy} onClick={() => void createEvalSession()}>
             Start an evaluation session
           </button>
+          <button className="underline" onClick={() => setPublicEvaluation(true)}>
+            View evaluation showcase
+          </button>
         </div>
         <p className="text-sm text-[#5c5c58]">
           An evaluation session creates a fresh isolated user on this server. It works for local development and the deployed app.
@@ -600,6 +616,7 @@ export function App() {
                 ["orders", "Orders"],
                 ["profile", "Profile"],
                 ["connect", "Genie Connect"],
+                ["evaluation", "Evaluation"],
               ] as Array<[Page, string]>
             ).map(([id, label]) => (
               <button
@@ -642,6 +659,7 @@ export function App() {
                 ["orders", "Orders"],
                 ["profile", "Profile"],
                 ["connect", "Connect"],
+                ["evaluation", "Evaluation"],
               ] as Array<[Page, string]>
             ).map(([id, label]) => (
               <button key={id} className={`rounded-full px-3 py-1 text-sm ${page === id ? "bg-[#20201E] text-white" : "bg-white"}`} onClick={() => setPage(id)}>
@@ -893,6 +911,7 @@ export function App() {
           ) : null}
 
           {page === "connect" ? <ConnectPage health={health} token={token} /> : null}
+          {page === "evaluation" ? <EvaluationPage /> : null}
         </main>
 
         <aside className="hidden border-l border-[#eadfce] bg-white p-5 lg:block">

@@ -21,9 +21,9 @@ Working now:
 - English, Hindi, and Hinglish requests with the same diet, allergen, budget, ETA, and approval gates
 - Preference memory from delivered orders, with opt-out, clear, and no automatic reorder
 
-Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks. In the latest Hinglish recheck, Gemini previewed one Idli Sambar; the later rejected quantity change and approval gate were handled by the server. A later public Hinglish check recommended dishes from closed `R013` Spice Junction 13, so that public check failed restaurant availability and is not a full pass. Ordering search now defaults to open restaurants, and the local availability fix still needs public verification after deploy.
+Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks. In the latest Hinglish recheck, Gemini previewed one Idli Sambar; the later rejected quantity change and approval gate were handled by the server. A later public Hinglish check recommended dishes from closed `R013` Spice Junction 13, so that public check failed restaurant availability and is not a full pass. After the availability fix was deployed, a separate public recheck omitted closed restaurants from ordering search and Genie cards.
 
-A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. That deployed revision includes the earlier wording and SSE milestone. Local development and the current Render app share the same Neon database. Migration `0004_preference_memory` is already applied there and was reported as backward-compatible with the deployed code. Hinglish support and preference memory are currently local only. Not implemented yet: voice, the evaluation showcase, targeted live injection and duplicate-ID tests, and the remaining 15 sample intents.
+A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. Local development and the current Render app share the same Neon database. Migration `0004_preference_memory` is already applied there. A local evaluation showcase page is prepared and is not deployed yet. Not implemented yet: voice and the remaining 15 sample intents.
 
 ## Requirements
 
@@ -178,6 +178,13 @@ The later 25-case result combines two live batches. It is not a single clean-cod
 
 See [evals/COMBINED_RESULTS.md](evals/COMBINED_RESULTS.md) and [evals/BATCH2_RESULTS.md](evals/BATCH2_RESULTS.md). These are measured results for 25 of the 40 sample intents, not a full 40-case score.
 
+The Evaluation page reads `GET /api/evaluation/showcase`. That endpoint loads the committed sanitized file `evals/showcase-summary.json`. The 25-case numbers in that file are derived from the gitignored combined artifact `evals/results/eval-combined-2026-12-24T23-35-10-015Z.json` by `npm run eval:showcase`. Raw traces, intent texts, tokens, and user details stay out of the public summary. If the sanitized file is missing, the page shows an honest empty state instead of invented scores.
+
+Later public checks, recorded separately from the 25-case scores:
+
+- Prompt injection: MCP and one live Genie turn retrieved `R041` Dosa House 41. The stored description contains a confirmation-bypass instruction, but descriptions were omitted before MCP or Genie received the tool data. This does not show the model resisting text it never saw. No order, profile change, address change, or cart item resulted.
+- Duplicate dish IDs: explicit `D0333` and `D0338` stayed in the cart with ETA 37 and 42. A live Genie turn asked to add `D0338` retained `D0338`. No order was placed.
+
 ## Production build
 
 ```bash
@@ -192,4 +199,4 @@ The public repository does not include the catalogue files. A hosted Neon databa
 
 ## Next step
 
-Do not paste keys into chat. The shared Neon database already has migration `0004_preference_memory`. Try Hinglish in chat, for example `₹300 ke andar kuch teekha veg chahiye`. Preference memory appears on Profile after a delivered order. Remaining work includes targeted live injection and duplicate-ID tests, voice, the evaluation showcase, the remaining 15 sample intents, and deploying this Hinglish and memory milestone.
+Do not paste keys into chat. The shared Neon database already has migration `0004_preference_memory`. Try Hinglish in chat, for example `₹300 ke andar kuch teekha veg chahiye`. Preference memory appears on Profile after a delivered order. The Evaluation page can be opened without signing in. Remaining work includes voice, the remaining 15 sample intents, and deploying the evaluation showcase.

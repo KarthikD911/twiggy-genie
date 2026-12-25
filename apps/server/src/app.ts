@@ -44,6 +44,7 @@ import { getOrCreateConversation, listConversationMessages, listUserConversation
 import { llmStatus } from "./genie/llm.js";
 import type { LlmProvider } from "./genie/llm.js";
 import { runGenieTurn, type GenieEvent } from "./genie/orchestrator.js";
+import { loadShowcaseSummary } from "./evaluation/showcase.js";
 
 type AppDatabase = {
   db: Database | null;
@@ -101,6 +102,10 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
       public_api_url: env.publicApiUrl,
       mcp_url: env.mcpBaseUrl,
     });
+  });
+
+  app.get("/api/evaluation/showcase", (_req, res) => {
+    res.json(loadShowcaseSummary());
   });
 
   app.get("/api/restaurants", async (req, res, next) => {

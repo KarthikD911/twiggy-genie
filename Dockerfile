@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps ./apps
 COPY packages ./packages
+# Sanitized public summary only. Raw eval traces stay out of the image.
+COPY evals/showcase-summary.json ./evals/showcase-summary.json
 COPY tsconfig.base.json ./
 RUN npm ci
 RUN npm run build

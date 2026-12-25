@@ -30,7 +30,7 @@ Local development and the current Render app share that Neon database. Migration
 6. Keep the host health check on `/health` or `/api/health`. Those endpoints return HTTP 503 when the database is not connected.
 7. Verify in a fresh browser: home page, signup, search, cart, streamed chat, preview, and confirmation.
 8. Verify an external MCP client against `https://<public-host>/mcp` with a bearer token.
-9. Keep `.env`, catalogue files, and raw evaluation traces out of the public repository.
+9. Keep `.env`, catalogue files, and raw evaluation traces out of the public repository. The Docker image copies only the sanitized `evals/showcase-summary.json` file for the Evaluation page.
 
 ## Not verified yet
 

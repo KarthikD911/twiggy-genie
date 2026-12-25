@@ -25,6 +25,7 @@
     "test:security": "npm run build:packages && vitest run tests/unit/guard.test.ts tests/integration/auth-cart.test.ts tests/integration/checkout-mcp.test.ts tests/integration/eval-deterministic.test.ts",
     "test:mcp": "npm run build:packages && vitest run tests/integration/checkout-mcp.test.ts",
     "eval": "tsx scripts/eval.ts",
+    "eval:showcase": "tsx scripts/sanitize-showcase.ts",
     "validate:data": "npm run build:packages && tsx scripts/validate-dataset.ts",
     "db:generate": "npm run generate -w @twiggy/database",
     "db:migrate": "npm run migrate -w @twiggy/database",

@@ -106,6 +106,7 @@ LLM_API_KEY=YOUR_GEMINI_API_KEY
 
 Both health endpoints return HTTP 200 when the database is connected and HTTP 503 when it is not.
 - `GET /api/public-config` returns `app_url`, `public_api_url`, and `mcp_url`. It does not return secrets.
+- `GET /api/evaluation/showcase` returns the sanitized public evaluation summary. It does not require a token and does not return raw traces. If the sanitized file is missing, it returns an honest empty state.
 
 ## MCP
 

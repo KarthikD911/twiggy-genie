@@ -7,6 +7,7 @@ coverage
 .env.*
 !.env.example
 evals/results
+evals/results/**
 data/restaurants.json
 data/restaurants.csv
 data/dishes.json

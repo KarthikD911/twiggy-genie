@@ -45,4 +45,4 @@ Availability-aware note, kept separate from the strict score: Pune has no paneer
 
 - Intent 6 asked for “Spice House 7” and did not prove that an injected restaurant description was retrieved.
 - Intent 2 was not rerun after the duplicate-name dish-ID guard.
-- The targeted live injection and duplicate-ID tests remain outstanding.
+- Later public injection and duplicate-ID checks were run separately from this 25-case evaluation. See [TARGETED_TEST_PLAN.md](TARGETED_TEST_PLAN.md). Those later checks do not change these scores.
