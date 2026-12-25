@@ -62,6 +62,10 @@ export async function searchRestaurants(
       rating: row.rating,
       open_hours: row.openHours,
       is_open: row.isOpen,
+      ordering_available: row.isOpen,
+      availability_note: row.isOpen
+        ? "This restaurant is open for simulated ordering."
+        : "This restaurant is closed. It is listed only because closed-restaurant discovery was requested, and it cannot be treated as an ordering choice.",
       price_band: row.priceBand,
       lat: row.lat,
       lng: row.lng,

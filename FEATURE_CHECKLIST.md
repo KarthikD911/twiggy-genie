@@ -15,7 +15,7 @@ This list keeps the full product vision in scope, including features that are no
 | Idempotent seed script | verified | Second run kept 120 restaurants and 3,000 dishes; canary user was unchanged |
 | Catalogue seed executed | verified | Database counts: 120 restaurants, 3,000 dishes, `R001` and `D0001` present |
 | Health endpoint | verified | `GET /api/health` returned `ok` / `connected` after seeding |
-| Basic restaurant search | verified | Bengaluru search returned `R001`; open total 111; closed total 9 |
+| Basic restaurant search | implemented | Bengaluru search returned `R001`; open total 111; closed total 9. A later public check used HTTP `query=` instead of the documented `q` parameter. The deployed schema ignored `query` and returned an open Bengaluru listing, while MCP `query` correctly omitted closed `R013`. Locally, HTTP now accepts `query` as an alias of `q`, rejects unknown parameters, returns `400 INVALID_QUERY` when `q` and `query` conflict, and marks closed discovery rows as not orderable. That local fix is not deployed yet. |
 | `.gitignore`, `.env.example`, README | implemented | No secrets committed |
 
 ## Competition mandatory features
@@ -28,7 +28,7 @@ This list keeps the full product vision in scope, including features that are no
 | Menu retrieval and dish filters | verified | Authenticated menu uses saved diet and allergens; `max_eta_minutes` now filters by each dish ETA |
 | ETA calculation | verified | Dish cards use that dish’s preparation time plus the documented travel formula. Restaurant search now labels the fastest eligible dish ETA separately from each dish ETA. Cart and preview use the longest cart-item preparation time. These are simulated estimates, not live traffic |
 | Carts and orders | verified | Cart edits, preview, placement, snapshots, tracking, and cancellation passed tests. Browser placed a ₹272 simulated order after preview |
-| Closed restaurant rejection | verified | Add and placement still reject closed restaurants. Ordering search defaults to open restaurants. A later public Hinglish check had recommended closed `R013` dishes and failed availability. After the fix was deployed, a separate public recheck omitted `R013` from ordering search and Genie cards, marked explicit closed discovery as unavailable, and rejected add-to-cart. That recheck is separate from the original 25-case evaluation. |
+| Closed restaurant rejection | verified | Add and placement still reject closed restaurants. Ordering search defaults to open restaurants. A later public Hinglish check had recommended closed `R013` dishes and failed availability. After the fix was deployed, a separate public recheck omitted `R013` from ordering search and Genie cards, marked explicit closed discovery as unavailable, and rejected add-to-cart. That recheck is separate from the original 25-case evaluation. A later public HTTP request that used `query=` instead of `q` returned unrelated open restaurants; documented `q` and MCP `query` both omitted closed `R013`. |
 | Order lifecycle simulator | verified | Status history advanced to `DELIVERED` in tests. Browser polling showed `PLACED` then later statuses. Authenticated SSE now pushes later simulated statuses |
 | Authenticated `/mcp` Streamable HTTP | verified | Official SDK client initialized `/mcp` with an eval token; missing token returned 401 |
 | Eight mandatory MCP tools | verified | Client listed the eight required tools plus cart edit/remove/replace |

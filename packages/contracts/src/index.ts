@@ -10,19 +10,34 @@ export const healthResponseSchema = z.object({
 
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 
-export const restaurantSearchQuerySchema = z.object({
-  q: z.string().trim().min(1).optional(),
-  city: z.enum(SUPPORTED_CITIES).optional(),
-  cuisine: z.string().trim().min(1).optional(),
-  min_rating: z.coerce.number().min(0).max(5).optional(),
-  max_price_band: z.coerce.number().int().min(1).max(4).optional(),
-  is_open: z
-    .enum(["true", "false"])
-    .optional()
-    .transform((value) => (value === undefined ? undefined : value === "true")),
-  limit: z.coerce.number().int().min(1).max(50).default(20),
-  offset: z.coerce.number().int().min(0).default(0),
-});
+export const restaurantSearchQuerySchema = z
+  .object({
+    q: z.string().trim().min(1).optional(),
+    query: z.string().trim().min(1).optional(),
+    city: z.enum(SUPPORTED_CITIES).optional(),
+    cuisine: z.string().trim().min(1).optional(),
+    min_rating: z.coerce.number().min(0).max(5).optional(),
+    max_price_band: z.coerce.number().int().min(1).max(4).optional(),
+    is_open: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((value) => (value === undefined ? undefined : value === "true")),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    offset: z.coerce.number().int().min(0).default(0),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.q && value.query && value.q !== value.query) {
+      ctx.addIssue({
+        code: "custom",
+        message: "q and query must match when both are provided.",
+      });
+    }
+  })
+  .transform(({ query, q, ...rest }) => ({
+    ...rest,
+    q: q ?? query,
+  }));
 
 export type RestaurantSearchQuery = z.infer<typeof restaurantSearchQuerySchema>;
 
@@ -34,6 +49,8 @@ export const restaurantSummarySchema = z.object({
   rating: z.number(),
   open_hours: z.string(),
   is_open: z.boolean(),
+  ordering_available: z.boolean().optional(),
+  availability_note: z.string().optional(),
   price_band: z.number().int(),
   lat: z.number(),
   lng: z.number(),

@@ -47,7 +47,7 @@ Each call creates a new evaluation user. If `budget` is omitted, the default is 
 
 ## Catalogue and cart
 
-- `GET /api/restaurants` defaults to open restaurants. Pass `is_open=false` only to discover closed restaurants. Closed rows keep `is_open: false` and are not ordering choices.
+- `GET /api/restaurants` defaults to open restaurants. The name filter is `q`. `query` is accepted as an alias so HTTP and MCP can use equivalent name filters. If both `q` and `query` are supplied with different values, the request returns `400 INVALID_QUERY` with `q and query must match when both are provided.` Unknown query parameters are rejected. Pass `is_open=false` only to discover closed restaurants. Closed rows keep `is_open: false`, `ordering_available: false`, and an availability note. They are not ordering choices.
 - `GET /api/restaurants/:id/menu` with optional `max_eta_minutes`. Each dish ETA uses that dish’s preparation time plus the documented travel formula. A closed restaurant menu still reports `is_open: false`.
 - `GET /api/cart`
 - `POST /api/cart/items` with `{ "dish_id": "D0005", "quantity": 1 }`
