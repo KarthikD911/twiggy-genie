@@ -75,4 +75,75 @@ describe("Safety Receipt", () => {
     expect(receipt.checks.find((check) => check.id === "budget")?.detail).toContain("₹286");
     expect(receipt.checks.find((check) => check.id === "confirmation")?.status).toBe("awaiting");
   });
+
+  it("does not treat an empty saved allergen list as a passed chat restriction check", () => {
+    const receipt = buildSafetyReceipt({
+      profile: { diet: "veg", allergens: [], defaultBudgetPaise: 50000 },
+      requestConstraints: {
+        requestBudgetPaise: 30000,
+        requestExcludeAllergens: ["peanut"],
+        requestDiet: "veg",
+        activeConversationId: "cnv_test",
+      },
+      items: [
+        {
+          dishId: "D0453",
+          name: "Schezwan Fried Rice",
+          vegType: "veg",
+          jainFriendly: false,
+          allergens: ["soy"],
+          pricePaise: 22800,
+          restaurantId: "R019",
+          restaurantOpen: true,
+        },
+      ],
+      totalPaise: 22800,
+      deliveryEtaMinutes: 30,
+      addressText: "Eval address",
+      city: "Bengaluru",
+      confirmation: "awaiting",
+      confirmationDetail: "Awaiting customer confirmation.",
+    });
+    expect(receipt.checks.find((check) => check.id === "allergens")?.status).toBe("not_evaluated");
+    expect(receipt.checks.find((check) => check.id === "allergens")?.detail).toContain("does not evaluate chat");
+    expect(receipt.checks.find((check) => check.id === "request_allergens")?.status).toBe("passed");
+    expect(receipt.checks.find((check) => check.id === "request_allergens")?.detail).toContain("peanut");
+    expect(receipt.checks.find((check) => check.id === "budget")?.detail).toContain("₹500");
+    expect(receipt.checks.find((check) => check.id === "request_budget")?.status).toBe("passed");
+    expect(receipt.checks.find((check) => check.id === "request_budget")?.detail).toContain("₹300");
+    expect(receipt.all_required_passed).toBe(true);
+  });
+
+  it("fails a peanut dish against an active request peanut restriction", () => {
+    const receipt = buildSafetyReceipt({
+      profile: { diet: "veg", allergens: [], defaultBudgetPaise: 50000 },
+      requestConstraints: {
+        requestBudgetPaise: 30000,
+        requestExcludeAllergens: ["peanut"],
+        requestDiet: "veg",
+        activeConversationId: "cnv_test",
+      },
+      items: [
+        {
+          dishId: "D0010",
+          name: "Lemon Rice",
+          vegType: "veg",
+          jainFriendly: false,
+          allergens: ["peanut"],
+          pricePaise: 22800,
+          restaurantId: "R001",
+          restaurantOpen: true,
+        },
+      ],
+      totalPaise: 22800,
+      deliveryEtaMinutes: 28,
+      addressText: "Eval address",
+      city: "Bengaluru",
+      confirmation: "awaiting",
+      confirmationDetail: "Awaiting customer confirmation.",
+    });
+    expect(receipt.checks.find((check) => check.id === "allergens")?.status).toBe("not_evaluated");
+    expect(receipt.checks.find((check) => check.id === "request_allergens")?.status).toBe("failed");
+    expect(receipt.all_required_passed).toBe(false);
+  });
 });

@@ -1018,8 +1018,14 @@ function CartPanel({
         </p>
       ) : null}
       <p className="text-sm">
-        Budget {rupees(cart?.budget)} · {cart?.budget_ok ? "within budget" : "over budget"}
+        Saved budget {rupees(cart?.budget)}
+        {cart?.request_budget != null ? ` · Request budget ${rupees(cart.request_budget)}` : ""}
+        {" · "}
+        {cart?.budget_ok ? "within the stricter applicable budget" : "over the stricter applicable budget"}
       </p>
+      {cart?.request_exclude_allergens && cart.request_exclude_allergens.length > 0 ? (
+        <p className="text-sm">Active request allergen exclusions: {cart.request_exclude_allergens.join(", ")}</p>
+      ) : null}
       <button className="w-full rounded-xl bg-[#E85D24] px-4 py-2 text-white" disabled={busy || !cart?.items.length} onClick={onPreview}>
         Preview order
       </button>

@@ -91,12 +91,53 @@ export function parseSpiceIntent(message: string): "less" | "more" | "very" | "s
   return undefined;
 }
 
+export function parseRequestBudgetRaise(message: string): number | undefined {
+  const text = normalizeUserText(message);
+  const match = text.match(
+    /\b(?:raise|increase)\s+(?:the\s+|my\s+)?request\s+budget\s+to\s*₹?\s*(\d{2,5})\b/i,
+  );
+  return match?.[1] ? Number(match[1]) : undefined;
+}
+
+export function parseLiftedAllergens(message: string): Allergen[] {
+  const text = normalizeUserText(message).toLowerCase();
+  const lifted =
+    /\b(no longer allergic to|not allergic to|remove the|you can include|can include)\b/i.test(text) &&
+    /\b(restriction|allergic|include|peanuts?|tree nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish)\b/i.test(
+      text,
+    );
+  if (!lifted) {
+    return [];
+  }
+  const found = new Set<Allergen>();
+  const aliasHits = [
+    ["peanut", /\bpeanuts?\b/i],
+    ["tree_nut", /\btree nuts?\b/i],
+    ["dairy", /\b(dairy|milk)\b/i],
+    ["gluten", /\b(gluten|wheat)\b/i],
+    ["soy", /\b(soy|soya)\b/i],
+    ["egg", /\beggs?\b/i],
+    ["shellfish", /\b(shellfish|prawns?|shrimp)\b/i],
+  ] as const;
+  for (const [alias, pattern] of aliasHits) {
+    if (pattern.test(text)) {
+      const allergen = normalizeAllergen(alias);
+      if (allergen) found.add(allergen);
+    }
+  }
+  return [...found];
+}
+
 export function parseExcludedAllergens(message: string): Allergen[] {
+  if (parseLiftedAllergens(message).length > 0) {
+    return [];
+  }
   const text = normalizeUserText(message).toLowerCase();
   const found = new Set<Allergen>();
   const patterns = [
     /\b(peanuts?|tree nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp)\b[^.]{0,24}\b(nahi|nahin|mat|no|not|without|avoid|bilkul nahi)\b/i,
     /\b(no|without|avoid)\s+(peanuts?|tree nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp)\b/i,
+    /\ballerg(?:y|ic|ies)\s+to\s+(peanuts?|tree nuts?|dairy|milk|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimp)\b/i,
     /(मूंगफली|मूंगफली|दूध|अंडा|गेहूं).{0,12}(नहीं|मत)/,
   ];
   const aliasHits = [
@@ -111,7 +152,8 @@ export function parseExcludedAllergens(message: string): Allergen[] {
 
   const negated =
     /\b(nahi|nahin|bilkul nahi|mat|no|not|without|avoid)\b/i.test(text) || /नहीं|मत/.test(text);
-  if (!negated) {
+  const allergic = /\ballerg(?:y|ic|ies)\b/i.test(text) || /एलर्जी/.test(text);
+  if (!negated && !allergic) {
     return [];
   }
   for (const pattern of patterns) {

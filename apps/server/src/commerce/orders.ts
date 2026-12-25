@@ -27,6 +27,11 @@ import {
 import { AppError } from "../errors.js";
 import { cartDeliveryEtaMinutes } from "./eta.js";
 import { buildSafetyReceipt } from "./safety-receipt.js";
+import {
+  cartRequestConstraintsFromRow,
+  effectiveGuardProfile,
+  type CartRequestConstraints,
+} from "./cart-constraints.js";
 
 const STATUS_SEQUENCE = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;
 type OrderStatus = (typeof STATUS_SEQUENCE)[number] | "CANCELLED";
@@ -52,6 +57,8 @@ type CheckoutSnapshot = {
   cartId: string;
   cartVersion: number;
   profile: GuardProfile;
+  savedProfile: GuardProfile;
+  requestConstraints: CartRequestConstraints;
   profileVersion: number;
   address: {
     addressText: string;
@@ -140,17 +147,21 @@ async function loadCheckoutSnapshot(db: Database, userId: string): Promise<Check
     .innerJoin(restaurants, eq(restaurants.id, dishes.restaurantId))
     .where(eq(cartItems.cartId, cart.id));
 
-  const profile: GuardProfile = {
+  const savedProfile: GuardProfile = {
     diet: preferences.diet as Diet,
     allergens: preferences.allergens,
     defaultBudgetPaise: preferences.defaultBudgetPaise,
   };
+  const requestConstraints = cartRequestConstraintsFromRow(cart);
+  const profile = effectiveGuardProfile(savedProfile, requestConstraints);
   const totalPaise = items.reduce((sum, item) => sum + item.pricePaise * item.quantity, 0);
   const first = items[0];
   return {
     cartId: cart.id,
     cartVersion: cart.version,
     profile,
+    savedProfile,
+    requestConstraints,
     profileVersion: preferences.profileVersion,
     address: {
       addressText: address.addressText,
@@ -203,6 +214,19 @@ function validateSnapshot(snapshot: CheckoutSnapshot) {
     }
   }
 
+  const requestBudget = snapshot.requestConstraints.requestBudgetPaise;
+  if (
+    requestBudget !== null &&
+    snapshot.totalPaise > requestBudget &&
+    (snapshot.savedProfile.defaultBudgetPaise === null || requestBudget <= snapshot.savedProfile.defaultBudgetPaise)
+  ) {
+    throw new AppError(409, "BUDGET_EXCEEDED", "The cart total is above the active request budget.", {
+      total_paise: snapshot.totalPaise,
+      budget_paise: requestBudget,
+      request_budget_paise: requestBudget,
+      saved_budget_paise: snapshot.savedProfile.defaultBudgetPaise,
+    });
+  }
   const budgetCheck = validateCartBudget(snapshot.totalPaise, snapshot.profile.defaultBudgetPaise);
   if (!budgetCheck.allowed) {
     throw new AppError(409, budgetCheck.code, budgetCheck.message, budgetCheck.details);
@@ -238,11 +262,12 @@ function previewPayload(snapshot: CheckoutSnapshot, confirmationId: string, expi
     fees: 0,
     delivery_eta_minutes: snapshot.deliveryEtaMinutes,
     guardrails: [
-      "Diet, listed allergens, restaurant availability, catalogue prices, and the saved budget were checked.",
+      "Saved profile rules and any active request restrictions were checked, including the stricter budget and the union of saved and request allergen exclusions.",
       "A confirmation ID proves that this authenticated client received a preview. It does not by itself prove that a human said yes.",
     ],
     safety_receipt: buildSafetyReceipt({
-      profile: snapshot.profile,
+      profile: snapshot.savedProfile,
+      requestConstraints: snapshot.requestConstraints,
       items: snapshot.items,
       totalPaise: snapshot.totalPaise,
       deliveryEtaMinutes: snapshot.deliveryEtaMinutes,
@@ -278,7 +303,8 @@ export async function getSafetyReceipt(db: Database, userId: string) {
     : [];
   const previewed = pending[0];
   return buildSafetyReceipt({
-    profile: snapshot.profile,
+    profile: snapshot.savedProfile,
+    requestConstraints: snapshot.requestConstraints,
     items: snapshot.items,
     totalPaise: snapshot.totalPaise,
     deliveryEtaMinutes: snapshot.items.length === 0 ? null : snapshot.deliveryEtaMinutes,
@@ -554,7 +580,14 @@ export async function placeOrder(db: Database, secret: string, userId: string, c
     await tx.delete(cartItems).where(eq(cartItems.cartId, snapshot.cartId));
     await tx
       .update(carts)
-      .set({ version: snapshot.cartVersion + 1, updatedAt: new Date() })
+      .set({
+        version: snapshot.cartVersion + 1,
+        requestBudgetPaise: null,
+        requestExcludeAllergens: [],
+        requestDiet: null,
+        activeConversationId: null,
+        updatedAt: new Date(),
+      })
       .where(eq(carts.id, snapshot.cartId));
 
     return { kind: "placed" as const, orderId };

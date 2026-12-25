@@ -99,6 +99,9 @@ export type Cart = {
   fees: number;
   total: number;
   budget: number | null;
+  request_budget?: number | null;
+  effective_budget?: number | null;
+  request_exclude_allergens?: string[];
   budget_ok: boolean;
   delivery_eta_minutes: number | null;
 };

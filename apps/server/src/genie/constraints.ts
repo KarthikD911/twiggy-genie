@@ -4,7 +4,9 @@ import {
   parseBudgetRupees,
   parseEtaMinutes,
   parseExcludedAllergens,
+  parseLiftedAllergens,
   parseQuantity,
+  parseRequestBudgetRaise,
   parseSpiceIntent,
 } from "./language.js";
 
@@ -13,9 +15,14 @@ export function mergeConstraints(
   message: string,
 ): ConversationConstraints {
   const next = { ...current };
-  const budget = parseBudgetRupees(message);
-  if (budget !== undefined) {
-    next.maxBudgetRupees = budget;
+  const raisedBudget = parseRequestBudgetRaise(message);
+  if (raisedBudget !== undefined) {
+    next.maxBudgetRupees = raisedBudget;
+  } else {
+    const budget = parseBudgetRupees(message);
+    if (budget !== undefined && (current.maxBudgetRupees === undefined || budget <= current.maxBudgetRupees)) {
+      next.maxBudgetRupees = budget;
+    }
   }
   const eta = parseEtaMinutes(message);
   if (eta !== undefined) {
@@ -43,9 +50,17 @@ export function mergeConstraints(
   if (quantity !== undefined) {
     next.quantity = quantity;
   }
-  const excluded = parseExcludedAllergens(message);
-  if (excluded.length > 0) {
-    next.excludeAllergens = [...new Set([...(current.excludeAllergens ?? []), ...excluded])];
+  const lifted = parseLiftedAllergens(message);
+  if (lifted.length > 0) {
+    next.excludeAllergens = (current.excludeAllergens ?? []).filter((allergen) => !lifted.includes(allergen as (typeof lifted)[number]));
+    if (next.excludeAllergens.length === 0) {
+      delete next.excludeAllergens;
+    }
+  } else {
+    const excluded = parseExcludedAllergens(message);
+    if (excluded.length > 0) {
+      next.excludeAllergens = [...new Set([...(current.excludeAllergens ?? []), ...excluded])];
+    }
   }
   const dishQuery = message.match(
     /\b(dosa|idli|vada|upma|biryani|paneer|paratha|dessert|rasmalai|jamun|fried rice|noodles)\b/i,

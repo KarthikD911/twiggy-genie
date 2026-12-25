@@ -28,6 +28,7 @@ import {
   formatPreferenceMemoryMessage,
   getPreferenceMemory,
 } from "../commerce/preference-memory.js";
+import { syncCartRequestConstraints } from "../commerce/cart-constraints.js";
 import { getDishOfferForUser } from "../commerce/menu.js";
 import {
   ambiguousDuplicateDish,
@@ -434,6 +435,24 @@ export async function runGenieTurn(input: {
       status = "CART_READY";
     }
   }
+  const synced = await syncCartRequestConstraints(
+    input.db,
+    input.userId,
+    conversation.id,
+    state.constraints,
+    input.message,
+  );
+  state = {
+    ...state,
+    constraints: {
+      ...state.constraints,
+      ...(synced.requestBudgetPaise === null
+        ? {}
+        : { maxBudgetRupees: synced.requestBudgetPaise / 100 }),
+      excludeAllergens: synced.requestExcludeAllergens,
+      ...(synced.requestDiet === "veg" ? { dietHint: "veg" as const } : {}),
+    },
+  };
   await appendMessage(input.db, conversation.id, "user", input.message);
 
   const profile = await getProfile(input.db, input.userId);

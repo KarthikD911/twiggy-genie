@@ -55,7 +55,9 @@ Each call creates a new evaluation user. If `budget` is omitted, the default is 
 - `DELETE /api/cart/items/:id`
 - `POST /api/cart/items/:id/replace` with `{ "dish_id": "D0003", "quantity": 1 }`
 
-Genie Guard checks run on the server for diet, listed allergens, closed restaurants, quantity, cart total, and ownership.
+Genie Guard checks run on the server for diet, listed allergens, closed restaurants, quantity, cart total, and ownership. After a Genie message, applicable request restrictions are stored on the authenticated user's cart. Cart edits, preview, and placement enforce the stricter of the saved budget and the request budget, and the union of saved allergens and request allergen exclusions. The permanent profile is not changed. `GET /api/cart` returns `budget` for the saved profile, plus `request_budget`, `effective_budget`, and `request_exclude_allergens` when a conversation restriction is active.
+
+Temporary request restrictions stay on that user's cart for the bound conversation, including after items are removed. Ordinary messages can add or tighten them. A later message, another conversation, an LLM tool argument, or a restaurant description cannot silently raise a request budget or drop a request allergen exclusion. Relaxing a request budget requires a clear authenticated message such as `Raise the request budget to ₹500.` Removing a request allergen exclusion requires a clear authenticated message such as `I am no longer allergic to peanuts.` Saved profile budget and allergen settings are never weakened by cart restrictions, and raising a request budget still cannot exceed the saved profile budget. A successful simulated order clears the cart and the temporary restrictions. Changing these restrictions invalidates pending confirmations.
 
 ## Orders
 
@@ -69,7 +71,7 @@ Genie Guard checks run on the server for diet, listed allergens, closed restaura
 
 Preview never creates an order. Placement requires a valid confirmation ID. Orders above ₹2,000 need a second confirmation ID.
 
-`GET /api/orders/safety-receipt` returns server-evaluated checkout checks for the authenticated cart. An empty cart is `not_evaluated`. Confirmation stays `awaiting` until the customer confirms.
+`GET /api/orders/safety-receipt` returns server-evaluated checkout checks for the authenticated cart. An empty cart is `not_evaluated`. Confirmation stays `awaiting` until the customer confirms. Saved profile checks and active request restrictions are separate. If no allergens are saved on the profile, the saved allergen check is `not_evaluated` and does not claim that a chat allergen restriction was checked. An active request budget or allergen exclusion is evaluated on its own check.
 
 Cancellation is allowed only while status is `PLACED` or `ACCEPTED`.
 

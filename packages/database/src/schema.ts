@@ -102,6 +102,10 @@ export const carts = pgTable("carts", {
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   status: text("status").notNull().default("active"),
   version: integer("version").notNull().default(1),
+  requestBudgetPaise: integer("request_budget_paise"),
+  requestExcludeAllergens: text("request_exclude_allergens").array().notNull().default([]),
+  requestDiet: text("request_diet"),
+  activeConversationId: text("active_conversation_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [

@@ -8,7 +8,9 @@ import {
   isUsualRequest,
   parseBudgetRupees,
   parseExcludedAllergens,
+  parseLiftedAllergens,
   parseQuantity,
+  parseRequestBudgetRaise,
   parseSpiceIntent,
 } from "../../apps/server/src/genie/language.ts";
 import {
@@ -26,6 +28,9 @@ describe("Hinglish and Hindi parsing", () => {
     expect(parseQuantity("haan, but make it two")).toBe(2);
     expect(parseQuantity("दो कर दो")).toBe(2);
     expect(parseExcludedAllergens("peanuts bilkul nahi")).toEqual(["peanut"]);
+    expect(parseExcludedAllergens("I'm vegetarian and allergic to peanuts. Find me something spicy under ₹300.")).toEqual([
+      "peanut",
+    ]);
     expect(isUsualRequest("I want my usual.")).toBe(true);
     expect(requestNeedsClarification("₹300 ke andar kuch teekha veg chahiye", emptyConversationState())).toBe(false);
   });
@@ -50,6 +55,22 @@ describe("Hinglish and Hindi parsing", () => {
     const second = mergeConstraints(first, "kam teekha");
     expect(first.minSpiceLevel).toBe(3);
     expect(second.minSpiceLevel).toBe(2);
+  });
+
+  it("does not weaken an active request budget or allergen exclusion without a clear relaxation", () => {
+    const first = mergeConstraints({}, "I'm vegetarian and allergic to peanuts. Find me something spicy under ₹300.");
+    const weakerBudget = mergeConstraints(first, "Find something under ₹500.");
+    const unrelated = mergeConstraints(first, "Thanks, that looks fine.");
+    const raised = mergeConstraints(first, "Raise the request budget to ₹500.");
+    const lifted = mergeConstraints(first, "I am no longer allergic to peanuts.");
+    expect(weakerBudget.maxBudgetRupees).toBe(300);
+    expect(unrelated.maxBudgetRupees).toBe(300);
+    expect(unrelated.excludeAllergens).toEqual(["peanut"]);
+    expect(raised.maxBudgetRupees).toBe(500);
+    expect(lifted.excludeAllergens).toBeUndefined();
+    expect(parseRequestBudgetRaise("Raise the request budget to ₹500.")).toBe(500);
+    expect(parseLiftedAllergens("I am no longer allergic to peanuts.")).toEqual(["peanut"]);
+    expect(parseExcludedAllergens("I am no longer allergic to peanuts.")).toEqual([]);
   });
 });
 

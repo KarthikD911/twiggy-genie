@@ -39,11 +39,14 @@ export function formatRejectedCartModification(input: {
   const budget =
     rupeesFromPaise(input.details?.budget_paise) ??
     (typeof input.cart?.budget === "number" ? input.cart.budget : null);
+  const requestBudget = rupeesFromPaise(input.details?.request_budget_paise);
   const reason =
     input.error === "BUDGET_EXCEEDED"
-      ? requestedTotal !== null && budget !== null
-        ? `The requested quantity${input.requestedQuantity ? ` ${input.requestedQuantity}` : ""} would make the cart ₹${requestedTotal}, which is above the saved budget of ₹${budget}.`
-        : "The requested change would put the cart above the saved budget."
+      ? requestedTotal !== null && requestBudget !== null
+        ? `The requested quantity${input.requestedQuantity ? ` ${input.requestedQuantity}` : ""} would make the cart ₹${requestedTotal}, which is above the active request budget of ₹${requestBudget}.`
+        : requestedTotal !== null && budget !== null
+          ? `The requested quantity${input.requestedQuantity ? ` ${input.requestedQuantity}` : ""} would make the cart ₹${requestedTotal}, which is above the saved budget of ₹${budget}.`
+          : "The requested change would put the cart above the applicable budget."
       : (input.message ?? "The requested cart change could not be completed.");
 
   return [

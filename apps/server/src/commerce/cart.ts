@@ -12,6 +12,7 @@ import {
 import { cartDeliveryEtaMinutes } from "./eta.js";
 import { createId } from "../auth/crypto.js";
 import { invalidateUserConfirmations } from "./confirmations.js";
+import { cartRequestConstraintsFromRow, effectiveGuardProfile } from "./cart-constraints.js";
 import { AppError } from "../errors.js";
 import {
   validateCartBudget,
@@ -35,6 +36,29 @@ async function loadProfile(db: Database, userId: string): Promise<GuardProfile> 
   };
 }
 
+async function loadEffectiveProfile(db: Database, userId: string) {
+  const saved = await loadProfile(db, userId);
+  const cart = await getOrCreateCart(db, userId);
+  const request = cartRequestConstraintsFromRow(cart);
+  return {
+    saved,
+    request,
+    effective: effectiveGuardProfile(saved, request),
+  };
+}
+
+function budgetFailure(totalPaise: number, saved: GuardProfile, requestBudgetPaise: number | null) {
+  const requestLimit = requestBudgetPaise;
+  if (requestLimit !== null && totalPaise > requestLimit && (saved.defaultBudgetPaise === null || requestLimit <= saved.defaultBudgetPaise)) {
+    throw new AppError(409, "BUDGET_EXCEEDED", "The cart total is above the active request budget.", {
+      total_paise: totalPaise,
+      budget_paise: requestLimit,
+      request_budget_paise: requestLimit,
+      saved_budget_paise: saved.defaultBudgetPaise,
+    });
+  }
+}
+
 async function getOrCreateCart(db: Database, userId: string) {
   const existing = await db.select().from(carts).where(eq(carts.userId, userId));
   if (existing[0]) {
@@ -47,12 +71,13 @@ async function getOrCreateCart(db: Database, userId: string) {
     version: 1,
   };
   await db.insert(carts).values(created);
-  return created;
+  const rows = await db.select().from(carts).where(eq(carts.userId, userId));
+  return rows[0]!;
 }
 
 async function loadCartView(db: Database, userId: string) {
   const cart = await getOrCreateCart(db, userId);
-  const profile = await loadProfile(db, userId);
+  const { saved, request, effective: profile } = await loadEffectiveProfile(db, userId);
   const items = await db
     .select({
       id: cartItems.id,
@@ -104,7 +129,10 @@ async function loadCartView(db: Database, userId: string) {
     subtotal: paiseToRupees(subtotalPaise),
     fees: 0,
     total: paiseToRupees(subtotalPaise),
-    budget: profile.defaultBudgetPaise === null ? null : paiseToRupees(profile.defaultBudgetPaise),
+    budget: saved.defaultBudgetPaise === null ? null : paiseToRupees(saved.defaultBudgetPaise),
+    request_budget: request.requestBudgetPaise === null ? null : paiseToRupees(request.requestBudgetPaise),
+    effective_budget: profile.defaultBudgetPaise === null ? null : paiseToRupees(profile.defaultBudgetPaise),
+    request_exclude_allergens: request.requestExcludeAllergens,
     budget_ok: budgetCheck.allowed,
     delivery_eta_minutes:
       first && address
@@ -145,7 +173,7 @@ export async function addCartItem(db: Database, userId: string, dishId: string, 
     throw new AppError(404, "RESTAURANT_NOT_FOUND", "The dish restaurant could not be loaded.");
   }
 
-  const profile = await loadProfile(db, userId);
+  const { saved, request, effective: profile } = await loadEffectiveProfile(db, userId);
   const eligibility = validateDishEligibility(profile, restaurant, dish);
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
@@ -178,6 +206,7 @@ export async function addCartItem(db: Database, userId: string, dishId: string, 
 
   const nextTotal =
     currentItems.reduce((sum, item) => sum + item.pricePaise * item.quantity, 0) + dish.pricePaise * quantity;
+  budgetFailure(nextTotal, saved, request.requestBudgetPaise);
   const budgetCheck = validateCartBudget(nextTotal, profile.defaultBudgetPaise);
   if (!budgetCheck.allowed) {
     throw new AppError(409, budgetCheck.code, budgetCheck.message, budgetCheck.details);
@@ -229,7 +258,7 @@ export async function updateCartItem(db: Database, userId: string, itemId: strin
     throw new AppError(404, "RESTAURANT_NOT_FOUND", "The dish restaurant could not be loaded.");
   }
 
-  const profile = await loadProfile(db, userId);
+  const { saved, request, effective: profile } = await loadEffectiveProfile(db, userId);
   const eligibility = validateDishEligibility(profile, restaurant, dish);
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
@@ -249,6 +278,7 @@ export async function updateCartItem(db: Database, userId: string, itemId: strin
     const lineQuantity = current.id === itemId ? quantity : current.quantity;
     return sum + current.pricePaise * lineQuantity;
   }, 0);
+  budgetFailure(nextTotal, saved, request.requestBudgetPaise);
   const budgetCheck = validateCartBudget(nextTotal, profile.defaultBudgetPaise);
   if (!budgetCheck.allowed) {
     throw new AppError(409, budgetCheck.code, budgetCheck.message, budgetCheck.details);
@@ -312,7 +342,7 @@ export async function replaceCartItem(
     throw new AppError(404, "RESTAURANT_NOT_FOUND", "The dish restaurant could not be loaded.");
   }
 
-  const profile = await loadProfile(db, userId);
+  const { saved, request, effective: profile } = await loadEffectiveProfile(db, userId);
   const eligibility = validateDishEligibility(profile, restaurant, dish);
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
@@ -346,6 +376,7 @@ export async function replaceCartItem(
   const nextTotal =
     remaining.reduce((sum, current) => sum + current.pricePaise * current.quantity, 0) +
     dish.pricePaise * quantity;
+  budgetFailure(nextTotal, saved, request.requestBudgetPaise);
   const budgetCheck = validateCartBudget(nextTotal, profile.defaultBudgetPaise);
   if (!budgetCheck.allowed) {
     throw new AppError(409, budgetCheck.code, budgetCheck.message, budgetCheck.details);
