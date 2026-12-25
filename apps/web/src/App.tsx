@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { HealthResponse } from "@twiggy/contracts";
-import { api, maskToken, readToken, streamChat, writeToken } from "./api";
+import { api, apiUrl, maskToken, readToken, streamChat, writeToken } from "./api";
 import type {
   Cart,
   ChatMessage,
@@ -126,11 +126,11 @@ export function App() {
   }
 
   useEffect(() => {
-    void fetch("/api/health")
+    void fetch(apiUrl("/api/health"))
       .then(async (response) => (await response.json()) as HealthResponse)
       .then(setHealth)
       .catch(() => setHealth(null));
-    void fetch("/api/genie/status")
+    void fetch(apiUrl("/api/genie/status"))
       .then(async (response) => (await response.json()) as { llm?: LlmStatus })
       .then((body) => setLlm(body.llm ?? null))
       .catch(() => setLlm(null));
@@ -963,20 +963,30 @@ function ToolTracePanel({ tools }: { tools: ToolTrace[] }) {
 }
 
 function ConnectPage({ health, token }: { health: HealthResponse | null; token: string }) {
-  const endpoint = "http://localhost:3001/mcp";
+  const [mcpUrl, setMcpUrl] = useState("http://localhost:3001/mcp");
+  const [apiBase, setApiBase] = useState("http://localhost:3001");
   const header = "Authorization: Bearer TOKEN";
+  useEffect(() => {
+    void fetch(apiUrl("/api/public-config"))
+      .then(async (response) => (await response.json()) as { mcp_url?: string; public_api_url?: string })
+      .then((body) => {
+        if (body.mcp_url) setMcpUrl(body.mcp_url);
+        if (body.public_api_url) setApiBase(body.public_api_url.replace(/\/$/, ""));
+      })
+      .catch(() => undefined);
+  }, []);
   return (
     <section className="mt-4 max-w-3xl space-y-4">
       <h1 className="text-3xl font-semibold">Genie Connect</h1>
       <p>Connect an external MCP client to the same authenticated commerce tools Genie uses.</p>
       <p>Health: {health ? `${health.status} / ${health.database}` : "checking…"}</p>
-      <CopyRow label="MCP endpoint" value={endpoint} />
+      <CopyRow label="MCP endpoint" value={mcpUrl} />
       <p>Transport: Streamable HTTP</p>
       <CopyRow label="Auth header" value={header} />
       <p className="text-sm">Current session token is masked: {maskToken(token)}. Do not put tokens in URLs.</p>
       <CopyRow
         label="Eval token request"
-        value={`curl -X POST http://localhost:3001/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`}
+        value={`curl -X POST ${apiBase}/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`}
       />
       <div>
         <h2 className="text-xl font-semibold">Required tools</h2>
@@ -1003,7 +1013,7 @@ function ConnectPage({ health, token }: { health: HealthResponse | null; token: 
           <li>Start the API with npm run dev:server.</li>
           <li>Create a token with signup, login, or POST /api/eval/token.</li>
           <li>Run npx @modelcontextprotocol/inspector.</li>
-          <li>Choose Streamable HTTP, URL http://localhost:3001/mcp, and header Authorization: Bearer TOKEN.</li>
+          <li>Choose Streamable HTTP, URL {mcpUrl}, and header Authorization: Bearer TOKEN.</li>
           <li>Connect, list tools, and call view_cart.</li>
         </ol>
       </div>

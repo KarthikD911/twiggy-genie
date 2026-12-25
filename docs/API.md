@@ -89,6 +89,14 @@ LLM_API_KEY=YOUR_GEMINI_API_KEY
 
 `LLM_BASE_URL` may stay empty for Gemini. Live evaluation uses `npm run eval -- --pilot` and scores cart and order state after `/api/chat`. A quota error pauses the run; resume with `npm run eval -- --resume evals/results/<stamp>.json`. The model client defaults to 8 requests per minute and retries HTTP 429 at most once when `Retry-After` is valid.
 
+## Health and public config
+
+- `GET /api/health`
+- `GET /health`
+
+Both health endpoints return HTTP 200 when the database is connected and HTTP 503 when it is not.
+- `GET /api/public-config` returns `app_url`, `public_api_url`, and `mcp_url`. It does not return secrets.
+
 ## MCP
 
 - `POST /mcp`

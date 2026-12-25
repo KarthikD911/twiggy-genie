@@ -1,4 +1,9 @@
 const TOKEN_KEY = "twiggy.session.token";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
 
 export function readToken(): string {
   return sessionStorage.getItem(TOKEN_KEY) ?? "";
@@ -34,7 +39,7 @@ export async function api<T>(path: string, options: RequestInit = {}, token = re
   const headers = new Headers(options.headers);
   if (!headers.has("Content-Type") && options.body) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(apiUrl(path), { ...options, headers });
   if (!response.ok) throw await parseError(response);
   return (await response.json()) as T;
 }
@@ -43,7 +48,7 @@ export async function streamChat(
   body: { message: string; conversation_id?: string; approve?: boolean },
   onEvent: (event: Record<string, unknown>) => void,
 ) {
-  const response = await fetch("/api/chat", {
+  const response = await fetch(apiUrl("/api/chat"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

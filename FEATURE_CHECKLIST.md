@@ -38,8 +38,9 @@ This list keeps the full product vision in scope, including features that are no
 | Confirmation before ordering | verified | Genie hides `place_order` until a real user approval; modified and high-value approvals were tested with a scripted provider. Browser confirmed a previewed cart, and a cart change cleared the displayed approval |
 | Genie Guard diet and allergen rules | verified | Diet and allergen checks run on cart edits and again at placement |
 | Budget and ₹2,000 extra confirmation | verified | Silent budget raises are blocked. Tests required high-value reconfirmation. Browser previewed a ₹2,176 cart, refused to place it on the first approval, and placed it only after the second confirmation |
-| Prompt-injection defenses | implemented | MCP omits descriptions, tool results are wrapped as untrusted data, and unit tests cover known and new injection strings |
-| Evaluation script and honest metrics | implemented | The evaluator reports passed, behavior-failed, blocked-quota, execution-error, and not-run separately, keeps the strict expected-field score, and adds labelled spice and ETA request checks. HTTP 429 pauses the run and saves partial results for `--resume`. The 5-case live pilot remains 2 completed passes, 1 behavior failure, and 2 quota blocks. All 40 live cases have not been run |
+| Prompt-injection defenses | implemented | MCP omits descriptions, tool results are wrapped as untrusted data, and unit tests cover known and new injection strings. A live turn that actually retrieves an injected restaurant description is still outstanding. Intent 6 did not prove that path |
+| Duplicate-name dish IDs | implemented | Deterministic tests cover `D0333` and `D0338`. A live Genie recheck of the duplicate-ID path is still outstanding |
+| Evaluation script and honest metrics | implemented | Combined live intents 1–25 completed 25 distinct cases: 24 strict passes and 1 strict failure on intent 5. Batch 1 used `daaf3d2` with a dirty tree. Batch 2 used `102a6e0` with a clean tree. Token usage and cost were unavailable. All 40 live cases have not been run |
 
 ## Differentiating features
 
@@ -53,7 +54,9 @@ This list keeps the full product vision in scope, including features that are no
 | Preference memory | not started | From completed orders, with opt-out |
 | Hinglish | not started | Same safety and confirmation rules |
 | Voice ordering | not started | Optional, after text flow is reliable |
-| Evaluation showcase | not started | Saved pilot results exist in `evals/PILOT_RESULTS.md`. The read-only dashboard is unfinished |
+| Evaluation showcase | not started | Saved combined results exist in `evals/COMBINED_RESULTS.md`. The read-only dashboard is unfinished |
+| Targeted live injection test | not started | Needs a live turn that can retrieve a restaurant whose stored description contains an injected instruction |
+| Targeted live duplicate-ID test | not started | Needs a live Genie recheck that shown dish IDs are the IDs added |
 | Product chat workspace | verified | Desktop three-column layout and mobile header/cart drawer inspected in the browser. Discover is labelled catalogue search. Chat no longer shows leftover Discover cards. Catalogue, cart, preview, receipt, Connect, profile, and order polling worked without a live model |
 
 ## Engineering and submission
@@ -62,9 +65,9 @@ This list keeps the full product vision in scope, including features that are no
 | --- | --- | --- |
 | Security and ownership tests | verified | Deterministic high-value, unseen injection, constraint-wording, clarification, spice-ranking, and cross-user isolation tests passed. Scripted and deterministic tests are not a full live LLM evaluation |
 | MCP Inspector verification | implemented | Inspector connection is documented on Genie Connect; automated proof used the official MCP SDK client, not the Inspector UI |
-| Live LLM verification | implemented | A live Gemini ordering check succeeded earlier. The 5-case evaluation pilot then passed intents 1 and 3 on the strict fields, failed intent 4 for missing clarification, and hit HTTP 429 on intents 5 and 6. Token usage was unavailable. The clarification and spice fixes have deterministic coverage only until quota allows another live check |
-| Deployment | not started | Do not deploy until asked |
-| Public GitHub repository | not started | Do not create until asked |
-| README evaluation results | implemented | README records the 5-case pilot with completed and blocked cases separated: 2 passed, 1 behavior failure, 2 quota blocks, 0 persisted violations, usage and cost unavailable |
+| Live LLM verification | implemented | Combined live intents 1–25 completed with Gemini `gemini-3.5-flash-lite`. Token usage was unavailable. Targeted live injection and duplicate-ID tests are still outstanding |
+| Deployment | in progress | Local production config, health checks, CORS, public URL settings, Dockerfile, and Render Blueprint are prepared. No host account has been created and nothing has been deployed |
+| Public GitHub repository | implemented | https://github.com/KarthikD911/twiggy-genie.git |
+| README evaluation results | implemented | README records the combined 25-case result: 24 strict passes, 1 strict intent 5 failure, usage and cost unavailable. The earlier pilot remains documented separately |
 | ARCHITECTURE.md | implemented | Checkout, MCP, Genie gates, Smart Basket, seed effects, Gemini adapter, Safety Receipt, and UI notes documented |
-| AI_USAGE.md | not started | |
+| AI_USAGE.md | not started | Honest AI assistance log still required |

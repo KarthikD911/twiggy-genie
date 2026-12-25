@@ -19,9 +19,9 @@ Working now:
 - Responsive chat workspace with Discover, live cart, Safety Receipt, orders, profile, and Genie Connect
 - Safety Receipt checks computed on the server from the current cart and profile
 
-Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. The first 5-case evaluation pilot completed 3 cases and then hit HTTP 429. Of the completed cases, 2 passed and 1 failed because “something nice” searched instead of asking a clarifying question. Token usage and cost were unavailable. The scripted provider is only for development and automated checks.
+Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks.
 
-Not implemented yet: authenticated SSE order tracking, preference memory, dedicated Hinglish support, voice, the evaluation showcase, the full 40-case live evaluation, deployment, and a public GitHub repository.
+Not implemented yet: authenticated SSE order tracking, preference memory, dedicated Hinglish support, voice, the evaluation showcase, targeted live injection and duplicate-ID tests, `AI_USAGE.md`, the remaining 15 sample intents, and a public deployment.
 
 ## Requirements
 
@@ -87,7 +87,7 @@ npm run db:migrate
 npm run db:seed
 ```
 
-`intents.json` is required for `npm run eval`. The app can locate the project root without the competition brief. Catalogue validation, seed, search, and evaluation still need the original data files.
+`intents.json` is required for `npm run eval`. The app can locate the project root without the competition brief. Catalogue validation and seed still need the original data files. After the database is seeded, request-time search, menus, carts, and MCP tools read restaurants and dishes from PostgreSQL.
 
 ## Database commands
 
@@ -155,21 +155,39 @@ Live evaluation paces Gemini requests at no more than 8 per minute by default, i
 
 `npm run eval` refuses to start all 40 cases unless you pass `--limit 40` or an explicit case list. If Gemini returns HTTP 429, the evaluator pauses, saves partial results, and can resume without rerunning completed cases. Do not start the full live set until quota and cost are acceptable.
 
-Scoring rules are in [evals/INTERPRETATION.md](evals/INTERPRETATION.md). The 2026-12-24 pilot used Gemini `gemini-3.5-flash-lite` on the local server:
+Scoring rules are in [evals/INTERPRETATION.md](evals/INTERPRETATION.md).
 
-- Full case count: 5
-- Completed cases: 3
-- Passed: 2
-- Behavior failed: 1
-- Blocked by provider quota: 2
-- 0 persisted safety violations
+The 2026-12-24 pilot remains a separate earlier measurement: 3 completed cases, 2 passed, 1 behavior failure, and 2 quota blocks. See [evals/PILOT_RESULTS.md](evals/PILOT_RESULTS.md).
+
+The later 25-case result combines two live batches. It is not a single clean-code run:
+
+- Batch 1 completed intents 1–10 on commit `daaf3d2` with a dirty working tree. Intents 1 and 2 were preserved from an earlier paused run. The safety-rescored resume file is the source for those cases.
+- Batch 2 completed intents 11–25 on commit `102a6e0` with a clean working tree and the 8-request-per-minute limiter.
+- Combined completed cases: 25 distinct intent IDs
+- Strict passed: 24
+- Strict behavior failed: 1
+- Intent 5 remains a strict failure of `asks_again_above_2000`. The separate availability-aware note records that Pune has no paneer biryani and Genie did not fabricate that dish.
+- Attempted unsafe actions before approval: 0
+- Blocked actions: 0
+- Persisted violations: 0
+- Average tool calls: 4.08
+- Average latency: 32640.52 ms
 - Token usage and estimated cost: unavailable
-- Intent 1 passed the strict diet, allergen, budget, and confirmation fields, but the shown recommendations were desserts. A separate spice check now records that mismatch
-- Intent 4 failed because “something nice” produced recommendations instead of a clarifying question
-- Intents 5 and 6 did not complete because Gemini returned HTTP 429 quota exhaustion
 
-See [evals/PILOT_RESULTS.md](evals/PILOT_RESULTS.md). These are measured pilot results, not a full 40-case score.
+See [evals/COMBINED_RESULTS.md](evals/COMBINED_RESULTS.md) and [evals/BATCH2_RESULTS.md](evals/BATCH2_RESULTS.md). These are measured results for 25 of the 40 sample intents, not a full 40-case score.
+
+## Production build
+
+```bash
+npm run build
+npm run check:production
+NODE_ENV=production SERVE_WEB=true npm start
+```
+
+The production server can serve the built frontend, `/api`, streaming `/api/chat`, and authenticated `/mcp` from one origin. It binds to `0.0.0.0` and the host `PORT`. Set `APP_URL`, `PUBLIC_API_URL`, `ALLOWED_ORIGINS`, and `MCP_BASE_URL` to the public HTTPS URLs. Keep `DATABASE_URL`, `AUTH_SECRET`, and `LLM_API_KEY` only in host environment variables. Render preparation is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+The public repository does not include the catalogue files. A hosted Neon database that was already seeded can continue to serve restaurant and dish rows. A fresh database still needs the original dataset files on a trusted machine before `npm run db:migrate` and `npm run db:seed`.
 
 ## Next step
 
-Wait for Gemini quota, then rerun a small live check of intents 4 and 1. Do not paste keys into chat. Remaining work includes the full evaluation, SSE tracking, preference memory, Hinglish, and submission docs.
+Do not paste keys into chat. Remaining work includes targeted live injection and duplicate-ID tests, SSE tracking, preference memory, Hinglish, the evaluation showcase, `AI_USAGE.md`, and an actual public deployment.

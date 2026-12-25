@@ -1,0 +1,17 @@
+node_modules
+.git
+dist
+build
+coverage
+.env
+.env.*
+!.env.example
+evals/results
+data/restaurants.json
+data/restaurants.csv
+data/dishes.json
+data/dishes.csv
+data/intents.json
+PROJECT_BRIEF.md
+MASTER_PROMPT.md
+data/README.md

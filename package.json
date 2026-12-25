@@ -17,6 +17,8 @@
     "build:packages": "npm run build -w @twiggy/shared && npm run build -w @twiggy/contracts && npm run build -w @twiggy/database",
     "dev:web": "npm run dev -w @twiggy/web",
     "build": "npm run build -w @twiggy/shared && npm run build -w @twiggy/contracts && npm run build -w @twiggy/database && npm run build -w @twiggy/server && npm run build -w @twiggy/web",
+    "start": "NODE_ENV=production SERVE_WEB=true npm run start -w @twiggy/server",
+    "check:production": "tsx scripts/check-production-config.ts",
     "typecheck": "npm run build:packages && npm run typecheck -w @twiggy/shared && npm run typecheck -w @twiggy/contracts && npm run typecheck -w @twiggy/database && npm run typecheck -w @twiggy/server && npm run typecheck -w @twiggy/web",
     "lint": "eslint .",
     "test": "npm run build:packages && vitest run",

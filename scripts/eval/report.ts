@@ -129,6 +129,20 @@ export async function writeResults(input: {
     `- Model: ${String(input.config.model ?? "unavailable")}`,
     `- Provider: ${String(input.config.provider ?? "unavailable")}`,
     `- Base URL: ${String(input.config.base_url ?? "")}`,
+    ...(Array.isArray(input.config.sources)
+      ? [
+          "",
+          "## Combined sources",
+          "",
+          "This summary combines completed cases from more than one run. It is not a single clean-code evaluation.",
+          "",
+          ...((input.config.sources as Array<Record<string, unknown>>).map(
+            (source) =>
+              `- ${String(source.path)}: commit ${String(source.git_commit ?? "unrecorded")}, dirty ${String(source.git_dirty ?? "unrecorded")}, concurrency ${String(source.concurrency ?? "unrecorded")}, limiter ${String(source.llm_max_requests_per_minute ?? "unrecorded")}`,
+          )),
+          "",
+        ]
+      : []),
     `- Full case count: ${metrics.full_case_count}`,
     `- Completed cases: ${metrics.completed}`,
     `- Passed: ${metrics.passed}`,

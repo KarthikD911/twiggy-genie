@@ -1,0 +1,43 @@
+# Single-service Render Blueprint for Twiggy Genie.
+# Secrets are not stored here. Set them in the Render dashboard.
+# Choose the compute plan in the dashboard; judging needs a URL that stays up.
+
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_WEB
+        value: "true"
+      - key: HOST
+        value: 0.0.0.0
+      - key: EVAL_ENABLED
+        value: "true"
+      - key: DEMO_ORDER_SIMULATION
+        value: "true"
+      - key: LLM_MAX_REQUESTS_PER_MINUTE
+        value: "8"
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_PROVIDER
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: PUBLIC_API_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MCP_BASE_URL
+        sync: false

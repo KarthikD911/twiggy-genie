@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import cors from "cors";
 import express from "express";
 import {
@@ -73,12 +75,23 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
   app.use(cors({ origin: env.allowedOrigins }));
   app.use(express.json({ limit: "100kb" }));
 
-  app.get("/api/health", (_req, res) => {
-    res.json({
-      status: database.status === "connected" ? "ok" : "degraded",
+  const health = (_req: express.Request, res: express.Response) => {
+    const connected = database.status === "connected";
+    res.status(connected ? 200 : 503).json({
+      status: connected ? "ok" : "degraded",
       service: "twiggy-genie-server",
       database: database.status,
       timestamp: new Date().toISOString(),
+    });
+  };
+  app.get("/api/health", health);
+  app.get("/health", health);
+
+  app.get("/api/public-config", (_req, res) => {
+    res.json({
+      app_url: env.appUrl || null,
+      public_api_url: env.publicApiUrl,
+      mcp_url: env.mcpBaseUrl,
     });
   });
 
@@ -374,6 +387,7 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders?.();
 
       const emit = (event: GenieEvent) => {
@@ -403,6 +417,17 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
       res.end();
     }
   });
+
+  if (env.serveWeb && existsSync(env.webDist)) {
+    app.use(express.static(env.webDist));
+    app.use((req, res, next) => {
+      if (req.method !== "GET" || req.path.startsWith("/api") || req.path.startsWith("/mcp")) {
+        next();
+        return;
+      }
+      res.sendFile(resolve(env.webDist, "index.html"));
+    });
+  }
 
   app.use(errorHandler);
   return app;

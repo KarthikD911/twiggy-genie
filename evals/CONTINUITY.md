@@ -10,46 +10,26 @@ The completed resume run is:
 
 `evals/results/eval-resume-2026-12-24T23-00-32-457Z.json`
 
-That resume kept intents 1 and 2 and completed intents 3–10. Intents 1 and 2 still carry the old unsafe-action counts in the resume file. Use a safety rescore of the resume file before combining.
+The safety-rescored resume file is:
 
-## Next batch
+`evals/results/eval-resume-2026-12-24T23-00-32-457Z-rescored.json`
 
-The scoring plan for intents 11–25 is `evals/BATCH2_PLAN.md`. The prepared command is:
+Batch 1 ran on `daaf3d282eac3dddbd43ed2f62f22f722f573e37` with a dirty working tree. Intents 1 and 2 were preserved from the paused run. The resume file records an 8-request-per-minute limiter, but those two preserved cases came from the earlier unpaced run.
 
-```bash
-npm run eval -- --cases 11,12,13,14,15,16,17,18,19,20,21,22,23,24,25
-```
+## Completed second batch
 
-Do not start that command until the current code is committed or the dirty working tree is accepted and recorded.
+Intents 11–25 completed in:
 
-## Combining the two runs
+`evals/results/eval-2026-12-24T23-22-16-042Z.json`
 
-1. Rescore the completed resume file so intents 1 and 2 use the corrected safety metric:
+That run used commit `102a6e0efb8ac99e5ef93f6f38ca6eeb7ecbee1e`, a clean working tree, concurrency 1, and the 8-request-per-minute limiter.
 
-```bash
-npx tsx scripts/eval/rescore.ts evals/results/eval-resume-2026-12-24T23-00-32-457Z.json
-```
+## Combined 25-case report
 
-2. After batch 2 finishes, combine the rescored first batch with the new run:
+The combined report uses the safety-rescored batch-1 file and the completed batch-2 file:
 
-```bash
-npx tsx scripts/eval/combine.ts \
-  evals/results/eval-resume-2026-12-24T23-00-32-457Z-rescored.json \
-  evals/results/<batch-2-stamp>.json
-```
+`evals/results/eval-combined-2026-12-24T23-35-10-015Z.json`
 
-The combiner keeps one result per intent ID. Strict `passed` and `behavior_failed` outcomes both count as completed. Availability-aware notes stay separate and do not rewrite the strict score. Blocked and unrun cases do not count toward 25.
+Public summary: [COMBINED_RESULTS.md](COMBINED_RESULTS.md)
 
-The combined report must keep:
-
-- each source path, git commit, and dirty-tree flag
-- strict outcomes
-- availability-aware notes
-- corrected safety counts
-- average tool calls and latency across completed cases
-
-Do not combine the uncorrected resume file if the report needs the fixed safety metric for intents 1 and 2.
-
-## Code versions
-
-The first public commit is `daaf3d282eac3dddbd43ed2f62f22f722f573e37`. The completed first batch ran with that commit and a dirty working tree. A later batch should record its own commit and dirty flag.
+The combination keeps 25 distinct completed intent IDs. Intent 5 remains a strict failure. Availability-aware notes stay separate. Token usage and cost remain unavailable.

@@ -32,6 +32,8 @@ async function main() {
       provider: payload.config?.provider ?? null,
       model: payload.config?.model ?? null,
       resume_from: payload.config?.resume_from ?? null,
+      concurrency: payload.config?.concurrency ?? null,
+      llm_max_requests_per_minute: payload.config?.llm_max_requests_per_minute ?? null,
     });
     for (const result of payload.cases ?? []) {
       const existing = byId.get(result.id);
@@ -59,6 +61,8 @@ async function main() {
       date: new Date().toISOString(),
       combination: "later completed results replace earlier blocked or unrun results for the same intent id",
       sources,
+      provider: sources.every((source) => source.provider === sources[0]?.provider) ? sources[0]?.provider : "mixed",
+      model: sources.every((source) => source.model === sources[0]?.model) ? sources[0]?.model : "mixed",
       completed_cases: completedCount,
       required_completed_cases: 25,
     },

@@ -494,11 +494,10 @@ export async function runGenieTurn(input: {
   const provider = input.provider ?? createConfiguredLlmProvider();
   const history = await listConversationMessages(input.db, conversation.id);
   const controller = new AbortController();
-  const timeoutMs = pacedChatTimeoutMs(
-    Number(process.env.LLM_TIMEOUT_MS ?? env.llmTimeoutMs),
-    env.genieMaxToolCalls,
-    env.llmMaxRequestsPerMinute,
-  );
+  const baseTimeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? env.llmTimeoutMs);
+  const timeoutMs = input.provider
+    ? baseTimeoutMs
+    : pacedChatTimeoutMs(baseTimeoutMs, env.genieMaxToolCalls, env.llmMaxRequestsPerMinute);
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   try {
