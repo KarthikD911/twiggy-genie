@@ -87,6 +87,7 @@ export type Recommendation = {
   jain_friendly: boolean;
   allergens: string[];
   delivery_eta_minutes: number;
+  is_open?: boolean;
   explanation: string;
 };
 

@@ -14,6 +14,7 @@ const shown = [
     jain_friendly: true,
     allergens: ["tree_nut"],
     delivery_eta_minutes: 37,
+    is_open: true,
     explanation: "catalogue",
   },
 ];

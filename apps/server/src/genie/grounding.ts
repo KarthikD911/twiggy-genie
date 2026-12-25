@@ -12,8 +12,13 @@ export type VerifiedRecommendation = {
   jain_friendly: boolean;
   allergens: string[];
   delivery_eta_minutes: number;
+  is_open: boolean;
   explanation: string;
 };
+
+export function isAvailableOrderingChoice(card: { is_open?: boolean }): boolean {
+  return card.is_open === true;
+}
 
 export function applyConstraintArgs(
   name: string,
@@ -52,6 +57,9 @@ export function applyConstraintArgs(
   }
   if (name === "search_restaurants" && constraints.dietHint === "veg" && next.diet === undefined) {
     next.diet = "veg";
+  }
+  if (name === "search_restaurants") {
+    next.is_open = true;
   }
   return next;
 }

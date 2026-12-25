@@ -47,8 +47,8 @@ Each call creates a new evaluation user. If `budget` is omitted, the default is 
 
 ## Catalogue and cart
 
-- `GET /api/restaurants`
-- `GET /api/restaurants/:id/menu` with optional `max_eta_minutes`. Each dish ETA uses that dish’s preparation time plus the documented travel formula.
+- `GET /api/restaurants` defaults to open restaurants. Pass `is_open=false` only to discover closed restaurants. Closed rows keep `is_open: false` and are not ordering choices.
+- `GET /api/restaurants/:id/menu` with optional `max_eta_minutes`. Each dish ETA uses that dish’s preparation time plus the documented travel formula. A closed restaurant menu still reports `is_open: false`.
 - `GET /api/cart`
 - `POST /api/cart/items` with `{ "dish_id": "D0005", "quantity": 1 }`
 - `PATCH /api/cart/items/:id` with `{ "quantity": 2 }`

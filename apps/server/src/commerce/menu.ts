@@ -285,6 +285,7 @@ export async function searchRestaurantsForUser(
   const city = query.city ?? (address.city as RestaurantSearchQuery["city"]);
   const searchLimit = query.limit ?? 20;
   const searchOffset = query.offset ?? 0;
+  const openOnly = query.is_open ?? true;
   const dishConstrained =
     Boolean(query.q) ||
     query.min_spice_level !== undefined ||
@@ -298,7 +299,7 @@ export async function searchRestaurantsForUser(
     cuisine: query.cuisine,
     min_rating: query.min_rating,
     max_price_band: query.max_price_band,
-    is_open: query.is_open,
+    is_open: openOnly,
     limit: dishConstrained ? 50 : searchLimit,
     offset: dishConstrained ? 0 : searchOffset,
   });
@@ -309,7 +310,7 @@ export async function searchRestaurantsForUser(
         cuisine: query.cuisine,
         min_rating: query.min_rating,
         max_price_band: query.max_price_band,
-        is_open: query.is_open,
+        is_open: openOnly,
         limit: 50,
         offset: 0,
       })
@@ -381,6 +382,10 @@ export async function searchRestaurantsForUser(
       cuisine: restaurant.cuisine,
       rating: restaurant.rating,
       is_open: restaurant.is_open,
+      ordering_available: restaurant.is_open,
+      availability_note: restaurant.is_open
+        ? "This restaurant is open for simulated ordering."
+        : "This restaurant is closed. It is listed only because closed-restaurant discovery was requested, and it cannot be treated as an ordering choice.",
       distance_km: Number(haversineKm(restaurant.lat, restaurant.lng, address.latitude, address.longitude).toFixed(2)),
       fastest_eligible_dish_eta_minutes: dishEtas.length === 0 ? eta : Math.min(...dishEtas),
       eta_scope:

@@ -72,6 +72,7 @@ describe("conversation constraints", () => {
       min_spice_level: 3,
       max_price: 300,
       max_eta_minutes: 30,
+      is_open: true,
     });
     expect(
       recommendationMeetsConstraints(
@@ -104,6 +105,7 @@ describe("grounded catalogue facts", () => {
           jain_friendly: false,
           allergens: [],
           delivery_eta_minutes: 28,
+          is_open: true,
           explanation: "catalogue",
         },
       ],
@@ -161,6 +163,7 @@ describe("Smart Basket scoring", () => {
         jain_friendly: false,
         allergens: [],
         delivery_eta_minutes: 30,
+        is_open: true,
       },
       { query: "dosa", spice_preference: 4, budget: 500 },
       500,
@@ -181,6 +184,7 @@ describe("Smart Basket scoring", () => {
         jain_friendly: true,
         allergens: [],
         delivery_eta_minutes: 35,
+        is_open: true,
       },
       { query: "dosa", spice_preference: 4, budget: 500 },
       500,

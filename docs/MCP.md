@@ -74,6 +74,8 @@ Failed calls set MCP `isError`. They are not rewritten as success.
 
 Restaurant and dish descriptions are omitted from MCP results.
 
+`search_restaurants` defaults to open restaurants for ordering. Passing `is_open: false` is closed-restaurant discovery only. Those results keep `is_open: false`, `ordering_available: false`, and an availability note. They are not ordering recommendations. Add-to-cart and checkout still reject closed restaurants.
+
 ## Confirmation stages
 
 1. `preview_order` validates the current cart and returns an itemized preview plus a short-lived `confirmation_id`. Preview never creates an order.

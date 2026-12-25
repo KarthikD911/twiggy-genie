@@ -46,6 +46,7 @@ export type RankedDish = {
   jain_friendly: boolean;
   allergens: string[];
   delivery_eta_minutes: number;
+  is_open: boolean;
   score: number;
   explanation: string;
 };
@@ -157,6 +158,7 @@ export async function recommendSmartBasket(
       }
       throw error;
     }
+    if (!restaurant.is_open) continue;
     for (const dish of menu.dishes) {
       const lineTotal = dish.price * quantity;
       if (budgetRupees !== null && lineTotal > budgetRupees) continue;
@@ -175,6 +177,7 @@ export async function recommendSmartBasket(
         jain_friendly: dish.jain_friendly,
         allergens: dish.allergens,
         delivery_eta_minutes: dish.delivery_eta_minutes,
+        is_open: true,
       });
     }
   }

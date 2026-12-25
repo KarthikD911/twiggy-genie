@@ -58,7 +58,7 @@ export function createTwiggyMcpServer(db: Database, secret: string, userId: stri
     "search_restaurants",
     {
       description:
-        "Search real restaurants and eligible dishes for the authenticated user. Saved diet and allergen rules cannot be weakened. Restaurant descriptions are omitted.",
+        "Search real restaurants and eligible dishes for the authenticated user. Saved diet and allergen rules cannot be weakened. Restaurant descriptions are omitted. Ordering search defaults to open restaurants. Pass is_open false only to discover closed restaurants; those results are marked closed and are not ordering choices.",
       inputSchema: {
         query: z.string().optional(),
         city: z.string().optional(),

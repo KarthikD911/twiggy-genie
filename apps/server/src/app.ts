@@ -110,7 +110,12 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
         throw new AppError(400, "INVALID_QUERY", parsed.error.issues.map((issue) => issue.message).join("; "));
       }
       const db = requireDatabase(database.db);
-      res.json(await searchRestaurants(db, parsed.data));
+      res.json(
+        await searchRestaurants(db, {
+          ...parsed.data,
+          is_open: parsed.data.is_open ?? true,
+        }),
+      );
     } catch (error) {
       next(error);
     }

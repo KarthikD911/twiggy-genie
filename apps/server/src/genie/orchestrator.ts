@@ -36,6 +36,7 @@ import {
   dishConstraintFailure,
   formatGroundedPreview,
   formatGroundedRecommendations,
+  isAvailableOrderingChoice,
   mergeRecommendations,
   recommendationMeetsConstraints,
   type VerifiedRecommendation,
@@ -116,12 +117,12 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function dishRecommendation(
   dish: Record<string, unknown>,
-  restaurant: { id: string; name: string; rating: number },
+  restaurant: { id: string; name: string; rating: number; is_open: boolean },
   source: string,
 ): VerifiedRecommendation | null {
   const dishId = String(dish.id ?? dish.dish_id ?? "");
   const name = String(dish.name ?? "");
-  if (!dishId || !name) return null;
+  if (!dishId || !name || !restaurant.is_open) return null;
   return {
     dish_id: dishId,
     name,
@@ -134,6 +135,7 @@ function dishRecommendation(
     jain_friendly: Boolean(dish.jain_friendly),
     allergens: Array.isArray(dish.allergens) ? dish.allergens.map(String) : [],
     delivery_eta_minutes: Number(dish.delivery_eta_minutes ?? 0),
+    is_open: true,
     explanation: `Returned by this Genie turn via ${source}. Price, diet, allergens, and simulated ETA come from catalogue tools.`,
   };
 }
@@ -156,6 +158,7 @@ function recommendationsFromTool(name: string, data: unknown): VerifiedRecommend
           id: String(restaurant.id ?? ""),
           name: String(restaurant.name ?? ""),
           rating: Number(restaurant.rating ?? 0),
+          is_open: restaurant.is_open === true,
         },
         "get_menu",
       );
@@ -179,6 +182,7 @@ function recommendationsFromTool(name: string, data: unknown): VerifiedRecommend
             id: String(restaurant.id ?? ""),
             name: String(restaurant.name ?? ""),
             rating: Number(restaurant.rating ?? 0),
+            is_open: restaurant.is_open === true,
           },
           "search_restaurants",
         );
@@ -294,11 +298,11 @@ async function executeAllowedTool(
 
   if ((name === "get_menu" || name === "search_restaurants") && !called.isError) {
     context.sawCatalogueSearch = true;
-    const incoming = recommendationsFromTool(name, called.structured.data).filter((card) =>
-      recommendationMeetsConstraints(card, state.constraints),
+    const incoming = recommendationsFromTool(name, called.structured.data).filter(
+      (card) => isAvailableOrderingChoice(card) && recommendationMeetsConstraints(card, state.constraints),
     );
-    context.recommendations = mergeRecommendations(context.recommendations, incoming).filter((card) =>
-      recommendationMeetsConstraints(card, state.constraints),
+    context.recommendations = mergeRecommendations(context.recommendations, incoming).filter(
+      (card) => isAvailableOrderingChoice(card) && recommendationMeetsConstraints(card, state.constraints),
     );
     if (state.constraints.minSpiceLevel !== undefined) {
       context.recommendations = [...context.recommendations].sort(
@@ -626,6 +630,7 @@ export async function runGenieTurn(input: {
       jain_friendly: item.jain_friendly,
       allergens: item.allergens,
       delivery_eta_minutes: item.delivery_eta_minutes,
+      is_open: true,
       explanation: item.explanation,
     }));
     if (recommendations.length > 0) {

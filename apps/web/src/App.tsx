@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { HealthResponse } from "@twiggy/contracts";
 import { api, apiUrl, maskToken, readToken, streamChat, streamOrderEvents, writeToken } from "./api";
+import { visibleOrderingRecommendations } from "./recommendations";
 import type {
   Cart,
   ChatMessage,
@@ -29,7 +30,7 @@ const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 const CONNECT_TOOLS = [
   {
     name: "search_restaurants",
-    description: "Search real restaurants and eligible dishes. Saved diet and allergen rules cannot be weakened.",
+    description: "Search real restaurants and eligible dishes. Saved diet and allergen rules cannot be weakened. Ordering search defaults to open restaurants. Closed restaurants are not ordering choices.",
     inputs: "optional query, city, cuisine, diet, exclude_allergens, max_price, budget, min_rating, max_eta_minutes, spice range, quantity, is_open, limit, offset",
   },
   {
@@ -695,7 +696,10 @@ export function App() {
                     names, diet, allergens, and simulated ETAs are rendered from backend data. Adding a card does not place an
                     order.
                   </p>
-                  <RecommendationGrid items={chatRecommendations} onAdd={(dishId) => void addDish(dishId)} />
+                  <RecommendationGrid
+                    items={visibleOrderingRecommendations(chatRecommendations)}
+                    onAdd={(dishId) => void addDish(dishId)}
+                  />
                 </>
               ) : null}
               {providerError ? (
@@ -746,7 +750,10 @@ export function App() {
                 </button>
               </form>
               {discoverNote ? <p className="mt-3 text-sm">{discoverNote}</p> : null}
-              <RecommendationGrid items={discoverResults} onAdd={(dishId) => void addDish(dishId)} />
+              <RecommendationGrid
+                items={visibleOrderingRecommendations(discoverResults)}
+                onAdd={(dishId) => void addDish(dishId)}
+              />
             </section>
           ) : null}
 
@@ -917,10 +924,11 @@ export function App() {
 }
 
 function RecommendationGrid({ items, onAdd }: { items: Recommendation[]; onAdd: (dishId: string) => void }) {
-  if (items.length === 0) return null;
+  const visible = visibleOrderingRecommendations(items);
+  if (visible.length === 0) return null;
   return (
     <div className="mt-4 grid gap-3 md:grid-cols-2">
-      {items.map((item) => (
+      {visible.map((item) => (
         <article key={item.dish_id} className="rounded-2xl border border-[#eadfce] bg-white p-4">
           <p className="text-xs uppercase tracking-[0.16em] text-[#E85D24]">{item.restaurant_name}</p>
           <h2 className="text-xl font-semibold">{item.name}</h2>
