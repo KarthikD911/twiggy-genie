@@ -44,6 +44,40 @@ export async function api<T>(path: string, options: RequestInit = {}, token = re
   return (await response.json()) as T;
 }
 
+export async function streamOrderEvents(
+  orderId: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  signal?: AbortSignal,
+) {
+  const response = await fetch(apiUrl(`/api/orders/${orderId}/events`), {
+    headers: {
+      Accept: "text/event-stream",
+      Authorization: `Bearer ${readToken()}`,
+    },
+    signal,
+  });
+  if (!response.ok || !response.body) throw await parseError(response);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+    for (const chunk of chunks) {
+      const eventLine = chunk.split("\n").find((line) => line.startsWith("event: "));
+      const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
+      if (!dataLine) continue;
+      const payload = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
+      if (eventLine) payload.type = eventLine.slice(7);
+      onEvent(payload);
+    }
+  }
+}
+
 export async function streamChat(
   body: { message: string; conversation_id?: string; approve?: boolean },
   onEvent: (event: Record<string, unknown>) => void,

@@ -27,6 +27,7 @@ import { getProfile, updateProfile } from "./auth/profile.js";
 import { addCartItem, removeCartItem, replaceCartItem, updateCartItem, viewCart } from "./commerce/cart.js";
 import { getMenu } from "./commerce/menu.js";
 import { cancelOrder, getSafetyReceipt, listOrders, placeOrder, previewOrder, trackOrder } from "./commerce/orders.js";
+import { openOrderEventStream, OrderEventHub, writeOrderSnapshot } from "./commerce/order-events.js";
 import { searchRestaurants } from "./commerce/restaurants.js";
 import { env } from "./config.js";
 import { AppError } from "./errors.js";
@@ -71,6 +72,7 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
   const app = express();
   const database = await resolveDatabase();
   const requireAuth = createAuthMiddleware(database.db, env.authSecret);
+  const orderEvents = new OrderEventHub(() => database.db);
 
   app.use(cors({ origin: env.allowedOrigins }));
   app.use(express.json({ limit: "100kb" }));
@@ -317,11 +319,32 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
     }
   });
 
+  app.get("/api/orders/:id/events", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = requireDatabase(database.db);
+      const orderId = String(req.params.id);
+      const order = await trackOrder(db, req.user!.id, orderId);
+      openOrderEventStream(res);
+      writeOrderSnapshot(res, order);
+      const subscriberId = orderEvents.subscribe(req.user!.id, orderId, res, order);
+      const cleanup = () => {
+        orderEvents.unsubscribe(subscriberId);
+      };
+      req.on("close", cleanup);
+      res.on("close", cleanup);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post("/api/orders/:id/cancel", requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const body = parseBody(cancelOrderSchema, req.body ?? {});
       const db = requireDatabase(database.db);
-      res.json(await cancelOrder(db, req.user!.id, String(req.params.id), body.reason));
+      const orderId = String(req.params.id);
+      const cancelled = await cancelOrder(db, req.user!.id, orderId, body.reason);
+      await orderEvents.publishOrder(orderId);
+      res.json(cancelled);
     } catch (error) {
       next(error);
     }

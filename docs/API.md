@@ -59,6 +59,7 @@ Genie Guard checks run on the server for diet, listed allergens, closed restaura
 - `GET /api/orders/safety-receipt`
 - `GET /api/orders`
 - `GET /api/orders/:id`
+- `GET /api/orders/:id/events`
 - `POST /api/orders/:id/cancel`
 
 Preview never creates an order. Placement requires a valid confirmation ID. Orders above ₹2,000 need a second confirmation ID.
@@ -66,6 +67,8 @@ Preview never creates an order. Placement requires a valid confirmation ID. Orde
 `GET /api/orders/safety-receipt` returns server-evaluated checkout checks for the authenticated cart. An empty cart is `not_evaluated`. Confirmation stays `awaiting` until the customer confirms.
 
 Cancellation is allowed only while status is `PLACED` or `ACCEPTED`.
+
+`GET /api/orders/:id/events` is an authenticated `text/event-stream`. It sends a `snapshot` event, then `status` events when the simulated order changes. The stream is limited to the order owner. Clients should reconnect after a disconnect; a new subscription receives the current persisted state. The web app falls back to polling if the stream fails. Status events are not instantaneous: the server reconciles subscribed orders about once per second, and a REST read can be briefly ahead of the last streamed status.
 
 ## Genie and Smart Basket
 

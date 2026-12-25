@@ -114,6 +114,10 @@ Orders move through:
 
 Status is reconciled from persisted timestamps and configurable demo delays, then written to order status history. Delivery ETA is calculated separately from restaurant preparation time and distance.
 
+Authenticated clients can subscribe to `GET /api/orders/:id/events`. The stream requires a bearer token, checks order ownership, sends the current simulated snapshot, and then pushes later status changes. Disconnects remove the subscriber. A reconnect receives a fresh snapshot from persisted order state, including after a server restart. The web Orders page falls back to polling `GET /api/orders/:id` if the live connection fails.
+
+Status changes are not pushed at the exact simulator threshold. The SSE hub reconciles subscribed orders about once per second. A REST read can reconcile immediately, so a server read can be briefly ahead of the status currently shown in the browser.
+
 ## MCP
 
 `/mcp` uses the official MCP SDK Streamable HTTP transport in stateless mode. Authentication is checked on every request. Session IDs are not used as credentials.
@@ -128,10 +132,8 @@ Existing cart lines still point at dish IDs. Later preview or placement re-reads
 
 The Safety Receipt is built on the server from the current cart, profile, restaurant, address, and confirmation state. Empty carts are `not_evaluated`. The web workspace reads that receipt and the live cart from the API.
 
-Genie Connect documents the local MCP endpoint, bearer-token auth, required tools, and Inspector setup. It is not a full OAuth integration.
-
-Order tracking in the UI currently polls `GET /api/orders/:id`. Authenticated SSE tracking is unfinished.
+Genie Connect documents the configured public MCP endpoint, public evaluation-token endpoint, bearer-token auth, required tools, and Inspector setup. Local development instructions stay in a separate section. It is not a full OAuth integration.
 
 The evaluation harness reads `data/intents.json`, creates a fresh `/api/eval/token` user for each case, and scores authoritative cart and order state after real `/api/chat` turns. Strict expected-field results are stored separately from availability-aware notes, labelled spice and ETA request checks, and outcome categories: passed, behavior failed, blocked by provider quota, execution error, and not run. HTTP 429 pauses the run and writes partial results that `--resume` can continue.
 
-Live SSE order tracking, preference memory, Hinglish as a dedicated product feature, voice, the evaluation showcase, the full 40-case live evaluation, deployment, and a public GitHub repository are later work. Genie can already reply in Hinglish if the model does, but that is not a finished Hinglish milestone. The scripted provider is for development and automated checks only.
+Preference memory, Hinglish as a dedicated product feature, voice, the evaluation showcase, and the full 40-case live evaluation are later work. Genie can already reply in Hinglish if the model does, but that is not a finished Hinglish milestone. The scripted provider is for development and automated checks only.

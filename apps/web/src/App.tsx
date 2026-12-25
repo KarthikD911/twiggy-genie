@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { HealthResponse } from "@twiggy/contracts";
-import { api, apiUrl, maskToken, readToken, streamChat, writeToken } from "./api";
+import { api, apiUrl, maskToken, readToken, streamChat, streamOrderEvents, writeToken } from "./api";
 import type {
   Cart,
   ChatMessage,
@@ -99,6 +99,7 @@ export function App() {
   const [providerError, setProviderError] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "signup">("signup");
+  const [trackingMode, setTrackingMode] = useState<"sse" | "polling" | null>(null);
 
   const signedIn = Boolean(token && profile);
 
@@ -144,15 +145,71 @@ export function App() {
   }, [token]);
 
   useEffect(() => {
-    if (!activeOrderId || !token) return;
-    const timer = window.setInterval(() => {
-      void api<OrderView>(`/api/orders/${activeOrderId}`)
-        .then((order) => {
-          setOrders((current) => [order, ...current.filter((item) => item.order_id !== order.order_id)]);
+    if (!activeOrderId || !token) {
+      setTrackingMode(null);
+      return;
+    }
+
+    const applyOrder = (order: OrderView) => {
+      setOrders((current) => [order, ...current.filter((item) => item.order_id !== order.order_id)]);
+    };
+
+    let cancelled = false;
+    let pollTimer: number | undefined;
+    let retryTimer: number | undefined;
+    let retries = 0;
+    const controller = new AbortController();
+
+    const startPolling = () => {
+      if (cancelled || pollTimer !== undefined) return;
+      setTrackingMode("polling");
+      pollTimer = window.setInterval(() => {
+        void api<OrderView>(`/api/orders/${activeOrderId}`)
+          .then(applyOrder)
+          .catch(() => undefined);
+      }, 3000);
+    };
+
+    const connect = () => {
+      if (cancelled) return;
+      void streamOrderEvents(
+        activeOrderId,
+        (event) => {
+          const order = event.order as OrderView | undefined;
+          if (order?.order_id) {
+            applyOrder(order);
+            setTrackingMode("sse");
+          }
+        },
+        controller.signal,
+      )
+        .then(() => {
+          if (cancelled) return;
+          if (retries < 2) {
+            retries += 1;
+            retryTimer = window.setTimeout(connect, 1000);
+            return;
+          }
+          startPolling();
         })
-        .catch(() => undefined);
-    }, 3000);
-    return () => window.clearInterval(timer);
+        .catch(() => {
+          if (cancelled || controller.signal.aborted) return;
+          if (retries < 2) {
+            retries += 1;
+            retryTimer = window.setTimeout(connect, 1000);
+            return;
+          }
+          startPolling();
+        });
+    };
+
+    connect();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (pollTimer !== undefined) window.clearInterval(pollTimer);
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
   }, [activeOrderId, token]);
 
   async function handleAuth(event: FormEvent<HTMLFormElement>) {
@@ -498,9 +555,12 @@ export function App() {
             {authMode === "signup" ? "Already have an account? Log in" : "Need an account? Sign up"}
           </button>
           <button className="underline" disabled={busy} onClick={() => void createEvalSession()}>
-            Start a local evaluation session
+            Start an evaluation session
           </button>
         </div>
+        <p className="text-sm text-[#5c5c58]">
+          An evaluation session creates a fresh isolated user on this server. It works for local development and the deployed app.
+        </p>
         {error ? <p className="text-[#9b2c2c]">{error}</p> : null}
       </main>
     );
@@ -699,7 +759,15 @@ export function App() {
           {page === "orders" ? (
             <section className="mt-4 space-y-4">
               <h1 className="text-3xl font-semibold">Orders</h1>
-              <p className="text-sm">Simulated tracking refreshes from the order API every few seconds. This is not live SSE.</p>
+              <p className="text-sm">
+                Simulated tracking uses an authenticated live connection for the selected order. If that connection fails, the page
+                falls back to polling. Delivery and timings are simulated; no real food is being delivered.
+              </p>
+              {trackingMode ? (
+                <p className="text-sm">
+                  Tracking mode: {trackingMode === "sse" ? "live simulated updates" : "polling fallback"}.
+                </p>
+              ) : null}
               {orders.length === 0 ? <p>No orders yet.</p> : null}
               {orders.map((order) => (
                 <article key={order.order_id} className="rounded-2xl border border-[#eadfce] bg-white p-4">
@@ -1008,15 +1076,24 @@ function ConnectPage({ health, token }: { health: HealthResponse | null; token: 
         </p>
       </div>
       <div className="text-sm">
-        <h2 className="text-xl font-semibold">MCP Inspector</h2>
+        <h2 className="text-xl font-semibold">Connect a client</h2>
+        <ol className="mt-2 list-decimal pl-5">
+          <li>Create a token with signup, login, or POST {apiBase}/api/eval/token.</li>
+          <li>Open MCP Inspector or another Streamable HTTP client.</li>
+          <li>Use URL {mcpUrl} and header Authorization: Bearer TOKEN.</li>
+          <li>Connect, list tools, and call a read-only tool such as search_restaurants or view_cart.</li>
+        </ol>
+        <p className="mt-2">Do not put tokens in URLs, screenshots, or chat.</p>
+      </div>
+      <details className="rounded-2xl border border-[#eadfce] bg-white p-3 text-sm">
+        <summary className="cursor-pointer font-semibold">Local development only</summary>
         <ol className="mt-2 list-decimal pl-5">
           <li>Start the API with npm run dev:server.</li>
-          <li>Create a token with signup, login, or POST /api/eval/token.</li>
-          <li>Run npx @modelcontextprotocol/inspector.</li>
-          <li>Choose Streamable HTTP, URL {mcpUrl}, and header Authorization: Bearer TOKEN.</li>
-          <li>Connect, list tools, and call view_cart.</li>
+          <li>The local MCP URL is http://localhost:3001/mcp unless PUBLIC_API_URL or MCP_BASE_URL is set.</li>
+          <li>Create a token with POST http://localhost:3001/api/eval/token.</li>
+          <li>Inspector usually runs at http://localhost:6274. That origin is allowed only outside production.</li>
         </ol>
-      </div>
+      </details>
     </section>
   );
 }

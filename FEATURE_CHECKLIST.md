@@ -29,7 +29,7 @@ This list keeps the full product vision in scope, including features that are no
 | ETA calculation | verified | Dish cards use that dish’s preparation time plus the documented travel formula. Restaurant search now labels the fastest eligible dish ETA separately from each dish ETA. Cart and preview use the longest cart-item preparation time. These are simulated estimates, not live traffic |
 | Carts and orders | verified | Cart edits, preview, placement, snapshots, tracking, and cancellation passed tests. Browser placed a ₹272 simulated order after preview |
 | Closed restaurant rejection | verified | Add and placement both reject closed restaurants |
-| Order lifecycle simulator | verified | Status history advanced to `DELIVERED` in tests. Browser polling showed `PLACED` then later statuses |
+| Order lifecycle simulator | verified | Status history advanced to `DELIVERED` in tests. Browser polling showed `PLACED` then later statuses. Authenticated SSE now pushes later simulated statuses |
 | Authenticated `/mcp` Streamable HTTP | verified | Official SDK client initialized `/mcp` with an eval token; missing token returned 401 |
 | Eight mandatory MCP tools | verified | Client listed the eight required tools plus cart edit/remove/replace |
 | Preview confirmation IDs | verified | Missing, invalid, expired, reused, stale, and cross-user IDs were tested |
@@ -48,8 +48,8 @@ This list keeps the full product vision in scope, including features that are no
 | --- | --- | --- |
 | Smart Basket ranking | verified | Hard filters run first; ranking formula and no-match behaviour passed tests. Discover search returned real dosa cards with per-dish ETAs of 25 and 28 minutes |
 | Safety Receipt | verified | Empty cart is `not_evaluated`. Browser receipt used backend diet, allergen, budget, simulated ETA, restaurant, address, and confirmation values |
-| Genie Connect page | implemented | Page shows endpoint, Streamable HTTP, masked token, eval-token instructions, tool names/descriptions/inputs, and Inspector steps. MCP Inspector UI itself was not re-run this milestone |
-| Live SSE tracking | not started | Orders page polls `GET /api/orders/:id` every 3 seconds. Authenticated SSE tracking is unfinished |
+| Genie Connect page | implemented | Page shows the configured public MCP and eval-token endpoints, Streamable HTTP, masked token, tool names/descriptions/inputs, and client steps. Local development instructions are in a separate section. MCP Inspector UI itself was not re-run this milestone |
+| Live SSE tracking | implemented | `GET /api/orders/:id/events` authenticates, checks ownership, pushes simulated status changes, reconnects from persisted state, and cleans up disconnects. Integration tests passed. A local browser order showed live updates for `ACCEPTED`, `PREPARING`, and `OUT_FOR_DELIVERY`. One comparison briefly found the page still on `PREPARING` while the server already had `OUT_FOR_DELIVERY`; they matched a few seconds later. After SSE was blocked, the page used polling fallback and later showed `DELIVERED`, matching the server. Updates are not instantaneous. This milestone has not been tested on Render |
 | Streaming chat and tool-call trace | implemented | `/api/chat` streams tokens, tool events, and previews. Live Gemini turns ran `search_restaurants`, `get_menu`, `add_to_cart`, `preview_order`, and `place_order`. The chat UI now prefers the server’s grounded done message over model-generated numbers |
 | Preference memory | not started | From completed orders, with opt-out |
 | Hinglish | not started | Same safety and confirmation rules |
@@ -66,8 +66,8 @@ This list keeps the full product vision in scope, including features that are no
 | Security and ownership tests | verified | Deterministic high-value, unseen injection, constraint-wording, clarification, spice-ranking, and cross-user isolation tests passed. Scripted and deterministic tests are not a full live LLM evaluation |
 | MCP Inspector verification | implemented | Inspector connection is documented on Genie Connect; automated proof used the official MCP SDK client, not the Inspector UI |
 | Live LLM verification | implemented | Combined live intents 1–25 completed with Gemini `gemini-3.5-flash-lite`. Token usage was unavailable. Targeted live injection and duplicate-ID tests are still outstanding |
-| Deployment | in progress | Local production config, health checks, CORS, public URL settings, Dockerfile, and Render Blueprint are prepared. No host account has been created and nothing has been deployed |
+| Deployment | implemented | Public Render URL https://twiggy-genie-mv4l.onrender.com passed health, public-config, MCP, CORS, and one approval-gated Gemini order check on the earlier deployed revision. This milestone’s SSE and wording changes are not deployed and have not been tested on Render |
 | Public GitHub repository | implemented | https://github.com/KarthikD911/twiggy-genie.git |
 | README evaluation results | implemented | README records the combined 25-case result: 24 strict passes, 1 strict intent 5 failure, usage and cost unavailable. The earlier pilot remains documented separately |
 | ARCHITECTURE.md | implemented | Checkout, MCP, Genie gates, Smart Basket, seed effects, Gemini adapter, Safety Receipt, and UI notes documented |
-| AI_USAGE.md | not started | Honest AI assistance log still required |
+| AI_USAGE.md | implemented | Log records confirmed ChatGPT strategy work and Cursor/Grok Build assistance. It does not claim a line-by-line human code review or an independent security, checkout, or MCP audit |

@@ -2,7 +2,7 @@
 
 Twiggy Genie is a trustworthy AI food concierge powered by MCP. The current milestone adds the product chat workspace, live cart, Safety Receipt, Genie Connect, and simulated order tracking on top of auth, carts, checkout, MCP, and the Genie agent.
 
-See [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) for the full product scope, including live SSE tracking, preference memory, Hinglish, voice, and the evaluation showcase.
+See [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) for the full product scope, including live SSE tracking, preference memory, Hinglish, voice, and the evaluation showcase. AI assistance is recorded in [AI_USAGE.md](AI_USAGE.md).
 
 The public repository does not include the supplied catalogue, intents, or competition brief until publication permission is confirmed. An authorised user can add those files locally, as described below.
 
@@ -12,7 +12,7 @@ Working now:
 
 - Catalogue seed with original IDs such as `R001` and `D0001`
 - Signup, login, profiles, carts, and Genie Guard
-- Order preview, confirmation IDs, checkout, and simulated tracking
+- Order preview, confirmation IDs, checkout, and simulated tracking with authenticated SSE updates and a polling fallback
 - Authenticated MCP Streamable HTTP at `/mcp`
 - Smart Basket ranking with hard filters first
 - Genie conversation state, streamed `/api/chat`, and approval gates
@@ -21,7 +21,7 @@ Working now:
 
 Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks.
 
-Not implemented yet: authenticated SSE order tracking, preference memory, dedicated Hinglish support, voice, the evaluation showcase, targeted live injection and duplicate-ID tests, `AI_USAGE.md`, the remaining 15 sample intents, and a public deployment.
+A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. Not implemented yet: preference memory, dedicated Hinglish support, voice, the evaluation showcase, targeted live injection and duplicate-ID tests, and the remaining 15 sample intents.
 
 ## Requirements
 
@@ -119,7 +119,7 @@ npm run dev
 ## Try Genie
 
 1. Open http://localhost:5173.
-2. Sign up, log in, or start a local evaluation session.
+2. Sign up, log in, or start an evaluation session.
 3. Search or ask for food, review the preview and Safety Receipt, then confirm only if the preview is correct.
 
 `POST /api/chat` streams server-sent events: tokens, tool traces, previews, errors, and a final `done` event.
@@ -190,4 +190,4 @@ The public repository does not include the catalogue files. A hosted Neon databa
 
 ## Next step
 
-Do not paste keys into chat. Remaining work includes targeted live injection and duplicate-ID tests, SSE tracking, preference memory, Hinglish, the evaluation showcase, `AI_USAGE.md`, and an actual public deployment.
+Do not paste keys into chat. Remaining work includes targeted live injection and duplicate-ID tests, preference memory, Hinglish, the evaluation showcase, the remaining 15 sample intents, and deploying or rechecking this SSE milestone on Render.
