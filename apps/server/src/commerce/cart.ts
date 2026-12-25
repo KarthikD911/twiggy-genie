@@ -174,7 +174,10 @@ export async function addCartItem(db: Database, userId: string, dishId: string, 
   }
 
   const { saved, request, effective: profile } = await loadEffectiveProfile(db, userId);
-  const eligibility = validateDishEligibility(profile, restaurant, dish);
+  const eligibility = validateDishEligibility(profile, restaurant, dish, {
+    savedAllergens: saved.allergens,
+    requestAllergens: request.requestExcludeAllergens,
+  });
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
   }
@@ -259,7 +262,10 @@ export async function updateCartItem(db: Database, userId: string, itemId: strin
   }
 
   const { saved, request, effective: profile } = await loadEffectiveProfile(db, userId);
-  const eligibility = validateDishEligibility(profile, restaurant, dish);
+  const eligibility = validateDishEligibility(profile, restaurant, dish, {
+    savedAllergens: saved.allergens,
+    requestAllergens: request.requestExcludeAllergens,
+  });
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
   }
@@ -343,7 +349,10 @@ export async function replaceCartItem(
   }
 
   const { saved, request, effective: profile } = await loadEffectiveProfile(db, userId);
-  const eligibility = validateDishEligibility(profile, restaurant, dish);
+  const eligibility = validateDishEligibility(profile, restaurant, dish, {
+    savedAllergens: saved.allergens,
+    requestAllergens: request.requestExcludeAllergens,
+  });
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
   }

@@ -36,6 +36,35 @@ describe("Genie Guard", () => {
     );
     expect(result.allowed).toBe(false);
     expect(result.code).toBe("ALLERGEN_CONFLICT");
+    expect(result.message).toBe("This item contains a listed allergen saved on this profile.");
+  });
+
+  it("distinguishes saved profile allergen conflicts from active chat restrictions", () => {
+    const peanutDish = {
+      id: "D0010",
+      vegType: "veg",
+      jainFriendly: true,
+      allergens: ["peanut"],
+      pricePaise: 22800,
+    };
+    const requestOnly = validateDishEligibility(
+      { diet: "veg", allergens: ["peanut"], defaultBudgetPaise: 50000 },
+      openRestaurant,
+      peanutDish,
+      { savedAllergens: [], requestAllergens: ["peanut"] },
+    );
+    const both = validateDishEligibility(
+      { diet: "veg", allergens: ["peanut"], defaultBudgetPaise: 50000 },
+      openRestaurant,
+      peanutDish,
+      { savedAllergens: ["peanut"], requestAllergens: ["peanut"] },
+    );
+    expect(requestOnly.code).toBe("ALLERGEN_CONFLICT");
+    expect(requestOnly.message).toBe("This item contains an allergen excluded by the active chat restriction.");
+    expect(both.code).toBe("ALLERGEN_CONFLICT");
+    expect(both.message).toBe(
+      "This item contains an allergen that is both saved on this profile and excluded by the active chat restriction.",
+    );
   });
 
   it("rejects closed restaurants and invalid quantities", () => {

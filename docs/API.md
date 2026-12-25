@@ -73,6 +73,8 @@ Preview never creates an order. Placement requires a valid confirmation ID. Orde
 
 `GET /api/orders/safety-receipt` returns server-evaluated checkout checks for the authenticated cart. An empty cart is `not_evaluated`. Confirmation stays `awaiting` until the customer confirms. Saved profile checks and active request restrictions are separate. If no allergens are saved on the profile, the saved allergen check is `not_evaluated` and does not claim that a chat allergen restriction was checked. An active request budget or allergen exclusion is evaluated on its own check.
 
+`ALLERGEN_CONFLICT` keeps that error code. The message distinguishes a saved profile allergen, an active chat restriction, or both. Changing a request restriction invalidates an earlier confirmation even if the cart remains otherwise eligible.
+
 Cancellation is allowed only while status is `PLACED` or `ACCEPTED`.
 
 `GET /api/orders/:id/events` is an authenticated `text/event-stream`. It sends a `snapshot` event, then `status` events when the simulated order changes. The stream is limited to the order owner. Clients should reconnect after a disconnect; a new subscription receives the current persisted state. The web app falls back to polling if the stream fails. Status events are not instantaneous: the server reconciles subscribed orders about once per second, and a REST read can be briefly ahead of the last streamed status.
@@ -121,7 +123,7 @@ See [MCP.md](MCP.md).
 ```json
 {
   "error": "ALLERGEN_CONFLICT",
-  "message": "This item contains a listed allergen in your profile.",
+  "message": "This item contains a listed allergen saved on this profile.",
   "details": { "allergens": ["peanut"] }
 }
 ```

@@ -19,6 +19,11 @@ export type GuardProfile = {
   defaultBudgetPaise: number | null;
 };
 
+export type AllergenSources = {
+  savedAllergens: string[];
+  requestAllergens: string[];
+};
+
 export type GuardDish = {
   id: string;
   vegType: string;
@@ -56,10 +61,25 @@ export function dietAllowsDish(diet: Diet, dish: GuardDish): boolean {
   return dish.vegType === "veg";
 }
 
+function normalizedAllergens(values: string[]): string[] {
+  return values.map((value) => normalizeAllergen(value) ?? value).filter(Boolean);
+}
+
+export function allergenConflictMessage(savedConflicts: string[], requestConflicts: string[]): string {
+  if (savedConflicts.length > 0 && requestConflicts.length > 0) {
+    return "This item contains an allergen that is both saved on this profile and excluded by the active chat restriction.";
+  }
+  if (requestConflicts.length > 0) {
+    return "This item contains an allergen excluded by the active chat restriction.";
+  }
+  return "This item contains a listed allergen saved on this profile.";
+}
+
 export function validateDishEligibility(
   profile: GuardProfile,
   restaurant: GuardRestaurant,
   dish: GuardDish,
+  sources?: AllergenSources,
 ): GuardDecision {
   if (!restaurant.isOpen) {
     return deny("RESTAURANT_CLOSED", "This restaurant is closed and cannot accept cart changes.", {
@@ -76,16 +96,19 @@ export function validateDishEligibility(
     });
   }
 
-  const profileAllergens = profile.allergens
-    .map((value) => normalizeAllergen(value) ?? value)
-    .filter(Boolean);
+  const savedAllergens = normalizedAllergens(sources?.savedAllergens ?? profile.allergens);
+  const requestAllergens = normalizedAllergens(sources?.requestAllergens ?? []);
   const dishAllergens = dish.allergens.map((value) => normalizeAllergen(value) ?? value);
-  const conflicts = dishAllergens.filter((allergen) => profileAllergens.includes(allergen));
+  const savedConflicts = dishAllergens.filter((allergen) => savedAllergens.includes(allergen));
+  const requestConflicts = dishAllergens.filter((allergen) => requestAllergens.includes(allergen));
+  const conflicts = [...new Set([...savedConflicts, ...requestConflicts])];
 
   if (conflicts.length > 0) {
-    return deny("ALLERGEN_CONFLICT", "This item contains a listed allergen in your profile.", {
+    return deny("ALLERGEN_CONFLICT", allergenConflictMessage(savedConflicts, requestConflicts), {
       dish_id: dish.id,
       allergens: conflicts as Allergen[],
+      saved_allergens: savedConflicts as Allergen[],
+      request_allergens: requestConflicts as Allergen[],
     });
   }
 

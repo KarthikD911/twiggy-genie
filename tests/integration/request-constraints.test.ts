@@ -189,6 +189,7 @@ describe.skipIf(!hasDatabase)("request restrictions on cart, MCP, preview, and c
       .send({ dish_id: "D0010", quantity: 1 });
     expect(peanutRest.status).toBe(409);
     expect(peanutRest.body.error).toBe("ALLERGEN_CONFLICT");
+    expect(peanutRest.body.message).toBe("This item contains an allergen excluded by the active chat restriction.");
 
     const client = await mcpClient(token);
     try {
@@ -196,9 +197,10 @@ describe.skipIf(!hasDatabase)("request restrictions on cart, MCP, preview, and c
         name: "add_to_cart",
         arguments: { dish_id: "D0010", quantity: 1 },
       });
-      const payload = peanutMcp.structuredContent as { ok?: boolean; error?: string };
+      const payload = peanutMcp.structuredContent as { ok?: boolean; error?: string; message?: string };
       expect(payload.ok).toBe(false);
       expect(payload.error).toBe("ALLERGEN_CONFLICT");
+      expect(payload.message).toBe("This item contains an allergen excluded by the active chat restriction.");
     } finally {
       await client.close();
     }
@@ -331,7 +333,72 @@ describe.skipIf(!hasDatabase)("request restrictions on cart, MCP, preview, and c
       .send({ dish_id: "D0010", quantity: 1 });
     expect(stillBlocked.status).toBe(409);
     expect(stillBlocked.body.error).toBe("ALLERGEN_CONFLICT");
+    expect(stillBlocked.body.message).toBe("This item contains a listed allergen saved on this profile.");
     const peanutProfile = await request(app).get("/api/profile").set("Authorization", `Bearer ${peanutToken}`);
     expect(peanutProfile.body.allergens).toEqual(["peanut"]);
+  });
+
+  it("rejects an old confirmation as stale after a still-eligible restriction change, then accepts a fresh preview", async () => {
+    const token = await evalUser();
+    const conversationId = await chat(token, EXACT_REQUEST);
+    const added = await request(app)
+      .post("/api/cart/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ dish_id: "D0453", quantity: 1 });
+    expect(added.status).toBe(201);
+    expect(added.body.total).toBe(228);
+
+    const preview = await request(app).post("/api/orders/preview").set("Authorization", `Bearer ${token}`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.confirmation_id).toBeTruthy();
+
+    await chat(token, "Make that under ₹250.", conversationId);
+    const cart = await request(app).get("/api/cart").set("Authorization", `Bearer ${token}`);
+    expect(cart.body.request_budget).toBe(250);
+    expect(cart.body.total).toBe(228);
+    expect(cart.body.budget_ok).toBe(true);
+
+    const stalePlace = await request(app)
+      .post("/api/orders")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ confirmation_id: preview.body.confirmation_id });
+    expect(stalePlace.status).toBe(409);
+    expect(["CONFIRMATION_STALE", "CART_VERSION_MISMATCH"]).toContain(stalePlace.body.error);
+    expect(stalePlace.body.error).not.toBe("BUDGET_EXCEEDED");
+
+    const fresh = await request(app).post("/api/orders/preview").set("Authorization", `Bearer ${token}`);
+    expect(fresh.status).toBe(200);
+    expect(fresh.body.total).toBe(228);
+    expect(fresh.body.safety_receipt.checks.find((check: { id: string }) => check.id === "request_budget")?.detail).toContain(
+      "₹250",
+    );
+
+    const placed = await request(app)
+      .post("/api/orders")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ confirmation_id: fresh.body.confirmation_id });
+    expect(placed.status).toBe(201);
+    expect(placed.body.total).toBe(228);
+    expect(placed.body.simulated).toBe(true);
+  });
+
+  it("reports when a dish conflicts with both a saved allergen and an active chat restriction", async () => {
+    const tokenResponse = await request(app).post("/api/eval/token").send({
+      diet: "veg",
+      allergens: ["peanut"],
+      city: "Bengaluru",
+      budget: 500,
+    });
+    const token = tokenResponse.body.token as string;
+    await chat(token, EXACT_REQUEST);
+    const blocked = await request(app)
+      .post("/api/cart/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ dish_id: "D0010", quantity: 1 });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toBe("ALLERGEN_CONFLICT");
+    expect(blocked.body.message).toBe(
+      "This item contains an allergen that is both saved on this profile and excluded by the active chat restriction.",
+    );
   });
 });

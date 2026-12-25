@@ -208,6 +208,10 @@ function validateSnapshot(snapshot: CheckoutSnapshot) {
         allergens: item.allergens,
         pricePaise: item.pricePaise,
       },
+      {
+        savedAllergens: snapshot.savedProfile.allergens,
+        requestAllergens: snapshot.requestConstraints.requestExcludeAllergens,
+      },
     );
     if (!eligibility.allowed) {
       throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
@@ -487,7 +491,7 @@ export async function placeOrder(db: Database, secret: string, userId: string, c
     validateSnapshot(snapshot);
 
     if (confirmation.invalidatedAt) {
-      throw new AppError(409, "CONFIRMATION_STALE", "This confirmation is no longer valid because the cart, profile, address, price, or availability changed.");
+      throw new AppError(409, "CONFIRMATION_STALE", "This confirmation is no longer valid because the cart, profile, address, price, availability, or request restrictions changed.");
     }
 
     const stale =
