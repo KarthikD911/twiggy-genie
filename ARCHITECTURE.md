@@ -128,7 +128,7 @@ Status changes are not pushed at the exact simulator threshold. The SSE hub reco
 
 Existing cart lines still point at dish IDs. Later preview or placement re-reads current catalogue prices and `is_open`. If a reseed changes a price or closes a restaurant, a pending confirmation can become stale and checkout can fail until the cart is reviewed again.
 
-## Not built yet
+## Safety Receipt, Connect, and evaluation
 
 The Safety Receipt is built on the server from the current cart, profile, restaurant, address, and confirmation state. Empty carts are `not_evaluated`. The web workspace reads that receipt and the live cart from the API.
 
@@ -136,4 +136,14 @@ Genie Connect documents the configured public MCP endpoint, public evaluation-to
 
 The evaluation harness reads `data/intents.json`, creates a fresh `/api/eval/token` user for each case, and scores authoritative cart and order state after real `/api/chat` turns. Strict expected-field results are stored separately from availability-aware notes, labelled spice and ETA request checks, and outcome categories: passed, behavior failed, blocked by provider quota, execution error, and not run. HTTP 429 pauses the run and writes partial results that `--resume` can continue.
 
-Preference memory, Hinglish as a dedicated product feature, voice, the evaluation showcase, and the full 40-case live evaluation are later work. Genie can already reply in Hinglish if the model does, but that is not a finished Hinglish milestone. The scripted provider is for development and automated checks only.
+## Hinglish and approval
+
+Genie accepts English, Hindi, and Hinglish. Server parsers extract budget, ETA, spice, quantity, and allergen refusals from phrases such as `ke andar`, `teekha`, `kam teekha`, `do kar do`, and `bilkul nahi`. Those constraints are injected into catalogue tools. Approval still requires a clear affirmative after a valid preview. Negative or modified replies such as `nahi, ruko` or `haan, lekin do kar do` do not place an order. If a requested quantity change is rejected, the server restates the unchanged cart, explains the rejection, and requires a fresh preview plus a new approval. The live recheck used Gemini only for the Idli Sambar preview; the later modification and approval checks were server-handled. High-value orders still need a second confirmation.
+
+## Preference memory
+
+Preference memory is derived only from the authenticated user’s delivered simulated orders. It can suggest a previously ordered dish or cuisine after rechecking current restaurant availability, diet, allergens, budget, and price. It never adds an item or places an order by itself. Users can opt out or clear memory. One user cannot read another user’s memory.
+
+## Not built yet
+
+Voice, the evaluation showcase, and the full 40-case live evaluation are later work. The scripted provider is for development and automated checks only.

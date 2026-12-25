@@ -10,6 +10,8 @@ The process binds to `0.0.0.0` and the host-provided `PORT`. Render’s default 
 
 The already-seeded Neon database can supply catalogue rows even though the public repository excludes `restaurants.json`, `dishes.json`, and `intents.json`. Request-time catalogue reads use PostgreSQL. A new empty database still needs migrate and seed from a trusted machine that has the original dataset and `drizzle-kit`.
 
+Local development and the current Render app share that Neon database. Migration `0004_preference_memory` is already applied there. The additive columns were reported as backward-compatible with the deployed `a642ba6` code. Do not run another migration, rollback, or unrelated write against the shared database unless a later deploy actually needs it.
+
 ## Decisions you need to make
 
 1. Render account and compute plan. The free plan can sleep. Competition judging needs a URL that stays up.

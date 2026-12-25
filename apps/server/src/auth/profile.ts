@@ -27,6 +27,7 @@ export async function getProfile(db: Database, userId: string) {
     diet: preferences.diet,
     allergens: preferences.allergens,
     budget: preferences.defaultBudgetPaise === null ? null : paiseToRupees(preferences.defaultBudgetPaise),
+    preference_memory_enabled: preferences.preferenceMemoryEnabled,
     city: address.city,
     address: address.addressText,
     latitude: address.latitude,

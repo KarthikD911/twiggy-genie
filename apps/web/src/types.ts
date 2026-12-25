@@ -6,8 +6,24 @@ export type Profile = {
   diet: string;
   allergens: string[];
   budget: number | null;
+  preference_memory_enabled?: boolean;
   city: string;
   address: string;
+};
+
+export type PreferenceMemory = {
+  enabled: boolean;
+  cleared_at: string | null;
+  data_used: string;
+  completed_order_count: number;
+  suggestions: Array<{
+    dish_id: string;
+    name: string;
+    restaurant_name: string;
+    price: number;
+    explanation: string;
+  }>;
+  unavailable: Array<{ dish_id: string; name: string; reason: string }>;
 };
 
 export type CartItem = {

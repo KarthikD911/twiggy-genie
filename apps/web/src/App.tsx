@@ -8,6 +8,7 @@ import type {
   LlmStatus,
   OrderView,
   Page,
+  PreferenceMemory,
   Preview,
   Profile,
   Recommendation,
@@ -100,17 +101,19 @@ export function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "signup">("signup");
   const [trackingMode, setTrackingMode] = useState<"sse" | "polling" | null>(null);
+  const [memory, setMemory] = useState<PreferenceMemory | null>(null);
 
   const signedIn = Boolean(token && profile);
 
   async function refreshWorkspace() {
     if (!readToken()) return;
-    const [nextProfile, nextCart, nextReceipt, nextOrders, nextConversations] = await Promise.all([
+    const [nextProfile, nextCart, nextReceipt, nextOrders, nextConversations, nextMemory] = await Promise.all([
       api<Profile>("/api/profile"),
       api<Cart>("/api/cart"),
       api<SafetyReceipt>("/api/orders/safety-receipt"),
       api<{ orders: OrderView[] }>("/api/orders"),
       api<{ conversations: ConversationSummary[] }>("/api/conversations"),
+      api<PreferenceMemory>("/api/preferences/memory"),
     ]);
     setProfile(nextProfile);
     setCart((current) => {
@@ -124,6 +127,7 @@ export function App() {
     setReceipt(nextReceipt);
     setOrders(nextOrders.orders);
     setConversations(nextConversations.conversations);
+    setMemory(nextMemory);
   }
 
   useEffect(() => {
@@ -293,6 +297,7 @@ export function App() {
     writeToken("");
     setToken("");
     setProfile(null);
+    setMemory(null);
     setCart(null);
     setPreview(null);
     setMessages([]);
@@ -363,6 +368,14 @@ export function App() {
             typeof event.message === "string" && event.message ? event.message : assistant;
           if (finalText) setMessages((current) => [...current, { role: "assistant", content: finalText }]);
           if (event.status === "AWAITING_HIGH_VALUE_CONFIRMATION") setHighValueStage(true);
+          if (
+            event.status !== "AWAITING_CONFIRMATION" &&
+            event.status !== "AWAITING_HIGH_VALUE_CONFIRMATION"
+          ) {
+            setPreview(null);
+            setHighValueStage(false);
+            setPendingConfirmation(null);
+          }
           if (event.status === "ORDER_PLACED") {
             setPreview(null);
             setHighValueStage(false);
@@ -678,8 +691,9 @@ export function App() {
               {chatRecommendations.length > 0 ? (
                 <>
                   <p className="mt-4 text-sm">
-                    These cards came from this Genie turn’s catalogue tools. Prices, restaurant names, diet, allergens, and
-                    simulated ETAs are rendered from verified backend data.
+                    These cards came from this Genie turn’s verified catalogue or delivered-order memory. Prices, restaurant
+                    names, diet, allergens, and simulated ETAs are rendered from backend data. Adding a card does not place an
+                    order.
                   </p>
                   <RecommendationGrid items={chatRecommendations} onAdd={(dishId) => void addDish(dishId)} />
                 </>
@@ -814,6 +828,57 @@ export function App() {
               <p>{profile.address}</p>
               <p>Allergens: {profile.allergens.join(", ") || "none saved"}</p>
               <p className="text-sm">Session token: {maskToken(token)}</p>
+              <div className="rounded-2xl border border-[#eadfce] bg-white p-4">
+                <h2 className="text-xl font-semibold">Preference memory</h2>
+                <p className="mt-2 text-sm">
+                  {memory?.data_used ??
+                    "Preference memory uses only this account’s delivered simulated orders. It never places an order."}
+                </p>
+                <p className="mt-2 text-sm">
+                  Status: {memory?.enabled === false ? "opted out" : "on"} · Delivered orders used:{" "}
+                  {memory?.completed_order_count ?? 0}
+                </p>
+                {memory?.suggestions?.length ? (
+                  <ul className="mt-2 list-disc pl-5 text-sm">
+                    {memory.suggestions.map((item) => (
+                      <li key={item.dish_id}>
+                        {item.name} from {item.restaurant_name} · ₹{item.price}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm">No eligible usual-item suggestions yet.</p>
+                )}
+                <div className="mt-3 flex flex-wrap gap-3">
+                  <button
+                    className="rounded-xl border border-[#eadfce] px-4 py-2"
+                    onClick={() =>
+                      void api<PreferenceMemory>("/api/preferences/memory", {
+                        method: "PATCH",
+                        body: JSON.stringify({ enabled: !(memory?.enabled ?? true) }),
+                      }).then((next) => {
+                        setMemory(next);
+                        void refreshWorkspace();
+                      })
+                    }
+                  >
+                    {memory?.enabled === false ? "Turn memory on" : "Opt out of memory"}
+                  </button>
+                  <button
+                    className="rounded-xl border border-[#eadfce] px-4 py-2"
+                    onClick={() =>
+                      void api<PreferenceMemory>("/api/preferences/memory/clear", { method: "POST", body: "{}" }).then(
+                        (next) => {
+                          setMemory(next);
+                          void refreshWorkspace();
+                        },
+                      )
+                    }
+                  >
+                    Clear memory
+                  </button>
+                </div>
+              </div>
               <button className="rounded-xl border border-[#eadfce] px-4 py-2" onClick={() => void logout()}>
                 Log out
               </button>

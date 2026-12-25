@@ -4,6 +4,12 @@ import { env } from "../config.js";
 import { AppError } from "../errors.js";
 import { classifyApproval } from "./approval.js";
 import {
+  formatFreshPreviewRequired,
+  formatRejectedCartModification,
+  formatSuccessfulCartModification,
+  type CartView,
+} from "./cart-modification.js";
+import {
   appendMessage,
   getOrCreateConversation,
   listConversationMessages,
@@ -17,9 +23,15 @@ import { invalidateApprovals, type ConversationState, type ConversationStatus } 
 import { sanitizeToolPayload, wrapUntrustedToolResult } from "./untrusted.js";
 import { mergeConstraints } from "./constraints.js";
 import { clarifyingQuestion, requestNeedsClarification } from "./clarification.js";
+import { isUsualRequest, parseQuantity } from "./language.js";
+import {
+  formatPreferenceMemoryMessage,
+  getPreferenceMemory,
+} from "../commerce/preference-memory.js";
 import { getDishOfferForUser } from "../commerce/menu.js";
 import {
   ambiguousDuplicateDish,
+  applyCartConstraintArgs,
   applyConstraintArgs,
   dishConstraintFailure,
   formatGroundedPreview,
@@ -219,7 +231,7 @@ async function executeAllowedTool(
     };
   }
 
-  const constrainedArgs = applyConstraintArgs(name, args, state.constraints);
+  const constrainedArgs = applyCartConstraintArgs(name, applyConstraintArgs(name, args, state.constraints), state.constraints);
 
   if (name === "add_to_cart") {
     const dishId = String(constrainedArgs.dish_id ?? "");
@@ -302,6 +314,7 @@ async function executeAllowedTool(
     next = {
       ...invalidateApprovals(state),
       cartVersion: Number(preview.cart_version ?? state.cartVersion),
+      requiresFreshPreview: false,
       pendingPreview: {
         confirmationId,
         cartVersion: Number(preview.cart_version ?? 0),
@@ -407,6 +420,8 @@ export async function runGenieTurn(input: {
   const conversation = await getOrCreateConversation(input.db, input.userId, input.conversationId);
   let state = readState(conversation.state);
   let status = (conversation.status as ConversationStatus) || "UNDERSTANDING";
+  const wasAwaitingApproval =
+    status === "AWAITING_CONFIRMATION" || status === "AWAITING_HIGH_VALUE_CONFIRMATION";
   const previousConstraints = JSON.stringify(state.constraints);
   state = { ...state, constraints: mergeConstraints(state.constraints, input.message) };
   if (JSON.stringify(state.constraints) !== previousConstraints) {
@@ -438,19 +453,125 @@ export async function runGenieTurn(input: {
     return { conversationId: conversation.id, status: nextStatus, message, state: nextState };
   };
 
-  if (
-    (status === "AWAITING_CONFIRMATION" || status === "AWAITING_HIGH_VALUE_CONFIRMATION") &&
-    approval.kind === "modify"
-  ) {
-    state = invalidateApprovals(state);
+  if (wasAwaitingApproval && approval.kind === "modify") {
+    state = { ...invalidateApprovals(state), requiresFreshPreview: true };
     status = "CART_READY";
     input.emit({ type: "status", status });
-  } else if (
-    (status === "AWAITING_CONFIRMATION" || status === "AWAITING_HIGH_VALUE_CONFIRMATION") &&
-    approval.kind === "reject"
-  ) {
+    const requestedQuantity = parseQuantity(input.message);
+    if (requestedQuantity !== undefined) {
+      return withGenieMcpClient(input.bearerToken, async (client) => {
+        const viewed = await callGenieTool(client, "view_cart", {});
+        const cart = (viewed.structured.data ?? null) as CartView | null;
+        const items = Array.isArray(cart?.items) ? cart.items : [];
+        if (items.length !== 1) {
+          return finish(
+            "CART_READY",
+            state,
+            formatRejectedCartModification({
+              cart,
+              requestedQuantity,
+              message:
+                items.length === 0
+                  ? "There is no cart item to change."
+                  : "The cart has more than one item, so I did not guess which quantity to change.",
+            }),
+          );
+        }
+        const item = items[0] as { id?: unknown; quantity?: unknown };
+        const itemId = String(item.id ?? "");
+        input.emit({
+          type: "tool",
+          name: "update_cart",
+          status: "started",
+          summary: "update_cart started",
+          input_summary: summarizeUnknown({ cart_item_id: itemId, quantity: requestedQuantity }),
+        });
+        const updated = await callGenieTool(client, "update_cart", {
+          cart_item_id: itemId,
+          quantity: requestedQuantity,
+        });
+        input.emit({
+          type: "tool",
+          name: "update_cart",
+          status: updated.isError ? "failed" : "succeeded",
+          duration_ms: updated.durationMs,
+          summary: summarizeTool("update_cart", updated.structured),
+          input_summary: summarizeUnknown({ cart_item_id: itemId, quantity: requestedQuantity }),
+          result_summary: summarizeUnknown(sanitizeToolPayload(updated.structured)),
+          error: updated.structured.error,
+        });
+        if (updated.isError) {
+          const current = await callGenieTool(client, "view_cart", {});
+          return finish(
+            "CART_READY",
+            { ...state, cartVersion: (current.structured.data as { version?: number } | undefined)?.version },
+            formatRejectedCartModification({
+              cart: (current.structured.data ?? cart) as CartView,
+              requestedQuantity,
+              error: updated.structured.error,
+              message: updated.structured.message,
+              details: updated.structured.details,
+            }),
+          );
+        }
+        const updatedCart = updated.structured.data as { version?: number } | undefined;
+        state = {
+          ...invalidateApprovals(state),
+          cartVersion: updatedCart?.version,
+          requiresFreshPreview: true,
+        };
+        input.emit({
+          type: "tool",
+          name: "preview_order",
+          status: "started",
+          summary: "preview_order started",
+        });
+        const previewed = await callGenieTool(client, "preview_order", {});
+        input.emit({
+          type: "tool",
+          name: "preview_order",
+          status: previewed.isError ? "failed" : "succeeded",
+          duration_ms: previewed.durationMs,
+          summary: summarizeTool("preview_order", previewed.structured),
+          error: previewed.structured.error,
+        });
+        if (previewed.isError) {
+          return finish(
+            "CART_READY",
+            state,
+            `The cart was updated, but a fresh preview could not be created. ${previewed.structured.message ?? "Please ask for a new preview before approving."}`,
+          );
+        }
+        const preview = previewed.structured.data as Record<string, unknown>;
+        const publicPreview = { ...preview };
+        delete publicPreview.confirmation_id;
+        input.emit({ type: "preview", preview: publicPreview });
+        state = {
+          ...state,
+          cartVersion: Number(preview.cart_version ?? state.cartVersion),
+          requiresFreshPreview: false,
+          pendingPreview: {
+            confirmationId: String(preview.confirmation_id ?? ""),
+            cartVersion: Number(preview.cart_version ?? 0),
+            total: Number(preview.total ?? 0),
+            expiresAt: String(preview.expires_at ?? ""),
+            stage: "standard",
+            requiresAdditionalConfirmation: Boolean(preview.requires_additional_confirmation),
+            preview,
+          },
+        };
+        return finish(
+          "AWAITING_CONFIRMATION",
+          state,
+          formatSuccessfulCartModification(formatGroundedPreview(preview)),
+        );
+      });
+    }
+  } else if (wasAwaitingApproval && approval.kind === "reject") {
     state = invalidateApprovals(state);
     return finish("CART_READY", state, "Okay, I will not place that order.");
+  } else if (approval.kind === "approve" && state.requiresFreshPreview && !state.pendingPreview) {
+    return finish("CART_READY", state, formatFreshPreviewRequired());
   } else if (status === "AWAITING_CONFIRMATION" && approval.kind === "approve") {
     return withGenieMcpClient(input.bearerToken, async (client) => {
       const cart = await callGenieTool(client, "view_cart", {});
@@ -491,8 +612,31 @@ export async function runGenieTurn(input: {
     return finish("NEEDS_CLARIFICATION", state, clarifyingQuestion(input.message));
   }
 
+  if (isUsualRequest(input.message) && approval.kind === "unclear") {
+    const memory = await getPreferenceMemory(input.db, input.userId);
+    const recommendations = memory.suggestions.map((item) => ({
+      dish_id: item.dish_id,
+      name: item.name,
+      restaurant_id: item.restaurant_id,
+      restaurant_name: item.restaurant_name,
+      price: item.price,
+      rating: item.rating,
+      spice_level: item.spice_level,
+      veg_type: item.veg_type,
+      jain_friendly: item.jain_friendly,
+      allergens: item.allergens,
+      delivery_eta_minutes: item.delivery_eta_minutes,
+      explanation: item.explanation,
+    }));
+    if (recommendations.length > 0) {
+      input.emit({ type: "recommendations", source: "genie_tools", recommendations });
+    }
+    return finish(recommendations.length > 0 ? "RECOMMENDING" : "NEEDS_CLARIFICATION", state, formatPreferenceMemoryMessage(memory));
+  }
+
   const provider = input.provider ?? createConfiguredLlmProvider();
   const history = await listConversationMessages(input.db, conversation.id);
+  const memory = await getPreferenceMemory(input.db, input.userId);
   const controller = new AbortController();
   const baseTimeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? env.llmTimeoutMs);
   const timeoutMs = input.provider
@@ -531,6 +675,20 @@ export async function runGenieTurn(input: {
               cart_version: state.cartVersion ?? null,
               awaiting_approval: status === "AWAITING_CONFIRMATION" || status === "AWAITING_HIGH_VALUE_CONFIRMATION",
             },
+            trusted_preference_memory: memory.enabled
+              ? {
+                  completed_order_count: memory.completed_order_count,
+                  frequent_dishes: memory.frequent_dishes,
+                  preferred_cuisines: memory.preferred_cuisines,
+                  suggestions: memory.suggestions.map((item) => ({
+                    dish_id: item.dish_id,
+                    name: item.name,
+                    restaurant_id: item.restaurant_id,
+                    price: item.price,
+                  })),
+                  data_used: memory.data_used,
+                }
+              : { enabled: false, data_used: memory.data_used },
           }),
         },
         ...history
@@ -546,6 +704,11 @@ export async function runGenieTurn(input: {
         userId: input.userId,
         recommendations: [] as VerifiedRecommendation[],
         sawCatalogueSearch: false,
+        cartMutationFailure: null as null | {
+          error?: string;
+          message?: string;
+          details?: Record<string, unknown>;
+        },
       };
       for (let step = 0; step < env.genieMaxToolCalls; step += 1) {
         const turn = await provider.streamTurn({
@@ -582,6 +745,17 @@ export async function runGenieTurn(input: {
             toolContext,
           );
           state = executed.state;
+          const wrapped = executed.result as { result?: { ok?: boolean; error?: string; message?: string; details?: Record<string, unknown> } };
+          if (
+            ["add_to_cart", "update_cart", "remove_from_cart", "replace_cart_item"].includes(call.name) &&
+            wrapped.result?.ok === false
+          ) {
+            toolContext.cartMutationFailure = {
+              error: wrapped.result.error,
+              message: wrapped.result.message,
+              details: wrapped.result.details,
+            };
+          }
           if (state.pendingPreview) {
             status = "AWAITING_CONFIRMATION";
           }
@@ -594,7 +768,22 @@ export async function runGenieTurn(input: {
         }
       }
 
-      if (state.pendingPreview && status !== "AWAITING_HIGH_VALUE_CONFIRMATION") {
+      if (toolContext.cartMutationFailure) {
+        const current = await callGenieTool(client, "view_cart", {});
+        state = {
+          ...invalidateApprovals(state),
+          cartVersion: (current.structured.data as { version?: number } | undefined)?.version,
+          requiresFreshPreview: true,
+        };
+        status = "CART_READY";
+        assistantText = formatRejectedCartModification({
+          cart: (current.structured.data ?? null) as CartView | null,
+          requestedQuantity: parseQuantity(input.message),
+          error: toolContext.cartMutationFailure.error,
+          message: toolContext.cartMutationFailure.message,
+          details: toolContext.cartMutationFailure.details,
+        });
+      } else if (state.pendingPreview && status !== "AWAITING_HIGH_VALUE_CONFIRMATION") {
         status = "AWAITING_CONFIRMATION";
         assistantText = formatGroundedPreview(state.pendingPreview.preview);
       } else if (toolContext.sawCatalogueSearch) {

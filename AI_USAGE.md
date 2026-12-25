@@ -14,16 +14,16 @@ ChatGPT proposed the wording “the AI proposes, the commerce engine validates, 
 
 ## Verification
 
-The coding agent ran automated tests, browser checks, live Gemini evaluations, and a public deployment check.
+The coding agent ran automated tests, browser checks, live Gemini evaluations, and a public deployment check. For this milestone it also ran Hinglish and preference-memory tests and a local browser usual-order check. In the latest live recheck, Gemini previewed one Idli Sambar. The later `haan, lekin do kar do` rejection, cart-state explanation, and refusal to treat that earlier reply as approval were handled by the server.
 
 Combined live intents 1–25 recorded 24 strict passes and 1 strict failure on intent 5. Batch 1 used commit `daaf3d2` with a dirty tree. Batch 2 used commit `102a6e0` with a clean tree. Token usage and cost were unavailable. Detailed results are in [README.md](README.md) and [evals/COMBINED_RESULTS.md](evals/COMBINED_RESULTS.md).
 
-The earlier public check on `https://twiggy-genie-mv4l.onrender.com` covered the previously deployed revision. Local SSE tracking notes are in [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+The public check on `https://twiggy-genie-mv4l.onrender.com` verified the wording and SSE milestone. Local Hinglish and preference-memory notes are in [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Limitations
 
 Karthik directed the work and reviewed the shared reports. Cursor/Grok Build produced a substantial share of the code, tests, and documentation. The security, checkout, and MCP implementation has not been independently audited, and Karthik did not independently run every test.
 
-The latest SSE milestone has not yet been verified on Render.
+The Hinglish and preference-memory milestone has not yet been deployed or verified on Render.
 
-Remaining unfinished work includes live injection and duplicate-ID checks, the remaining 15 sample intents, preference memory, Hinglish, voice, and the evaluation showcase.
+Remaining unfinished work includes live injection and duplicate-ID checks, the remaining 15 sample intents, voice, and the evaluation showcase.

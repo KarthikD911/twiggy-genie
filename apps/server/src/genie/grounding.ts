@@ -46,13 +46,48 @@ export function applyConstraintArgs(
   if (constraints.query && (next.query === undefined || next.query === "")) {
     next.query = constraints.query;
   }
+  if (constraints.excludeAllergens && constraints.excludeAllergens.length > 0) {
+    const existing = Array.isArray(next.exclude_allergens) ? next.exclude_allergens.map(String) : [];
+    next.exclude_allergens = [...new Set([...existing, ...constraints.excludeAllergens])];
+  }
+  if (name === "search_restaurants" && constraints.dietHint === "veg" && next.diet === undefined) {
+    next.diet = "veg";
+  }
+  return next;
+}
+
+export function applyCartConstraintArgs(
+  name: string,
+  args: Record<string, unknown>,
+  constraints: ConversationConstraints,
+): Record<string, unknown> {
+  if (name !== "add_to_cart" && name !== "update_cart") {
+    return args;
+  }
+  const next = { ...args };
+  if (constraints.quantity !== undefined && next.quantity === undefined) {
+    next.quantity = constraints.quantity;
+  }
   return next;
 }
 
 export function recommendationMeetsConstraints(
-  card: Pick<VerifiedRecommendation, "name" | "price" | "delivery_eta_minutes" | "spice_level">,
+  card: Pick<VerifiedRecommendation, "name" | "price" | "delivery_eta_minutes" | "spice_level"> & {
+    allergens?: string[];
+    veg_type?: string;
+  },
   constraints: ConversationConstraints,
 ): boolean {
+  if (constraints.dietHint === "veg" && card.veg_type && card.veg_type !== "veg") {
+    return false;
+  }
+  if (
+    constraints.excludeAllergens &&
+    card.allergens &&
+    card.allergens.some((allergen) => constraints.excludeAllergens?.includes(allergen))
+  ) {
+    return false;
+  }
   if (constraints.maxBudgetRupees !== undefined && card.price > constraints.maxBudgetRupees) {
     return false;
   }
@@ -146,10 +181,26 @@ export function ambiguousDuplicateDish(
 }
 
 export function dishConstraintFailure(
-  offer: { name: string; price: number; delivery_eta_minutes: number; spice_level?: number },
+  offer: {
+    name: string;
+    price: number;
+    delivery_eta_minutes: number;
+    spice_level?: number;
+    allergens?: string[];
+    veg_type?: string;
+  },
   quantity: number,
   constraints: ConversationConstraints,
 ): string | null {
+  if (constraints.dietHint === "veg" && offer.veg_type && offer.veg_type !== "veg") {
+    return `${offer.name} is not vegetarian. The item was not added.`;
+  }
+  if (
+    constraints.excludeAllergens &&
+    offer.allergens?.some((allergen) => constraints.excludeAllergens?.includes(allergen))
+  ) {
+    return `${offer.name} contains a conversation allergen exclusion. The item was not added.`;
+  }
   const lineTotal = offer.price * quantity;
   if (
     constraints.minSpiceLevel !== undefined &&

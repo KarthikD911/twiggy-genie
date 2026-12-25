@@ -40,6 +40,8 @@ export const userPreferences = pgTable("user_preferences", {
   allergens: text("allergens").array().notNull().default([]),
   defaultBudgetPaise: integer("default_budget_paise"),
   preferredSpiceLevel: integer("preferred_spice_level"),
+  preferenceMemoryEnabled: boolean("preference_memory_enabled").notNull().default(true),
+  preferenceMemoryClearedAt: timestamp("preference_memory_cleared_at", { withTimezone: true }),
   profileVersion: integer("profile_version").notNull().default(1),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

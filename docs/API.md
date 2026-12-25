@@ -9,6 +9,9 @@
 - `PATCH /api/profile`
 - `POST /api/profile/budget-requests`
 - `POST /api/profile/budget-requests/confirm`
+- `GET /api/preferences/memory`
+- `PATCH /api/preferences/memory` with `{ "enabled": false }`
+- `POST /api/preferences/memory/clear`
 
 Authenticated routes require:
 
@@ -19,6 +22,8 @@ Authorization: Bearer TOKEN
 The server reads the user from the token. A `user_id` in the request body is ignored.
 
 `PATCH /api/profile` can lower a budget immediately. Raising a budget returns `BUDGET_APPROVAL_REQUIRED` until the two-step approval is confirmed.
+
+Preference memory is derived only from the authenticated user’s delivered simulated orders. Suggestions are rechecked against current availability, diet, allergens, budget, and price. Memory never places an order. Opt-out and clear apply only to the current user.
 
 ## Evaluation token
 
@@ -79,6 +84,8 @@ Cancellation is allowed only while status is `PLACED` or `ACCEPTED`.
 - `POST /api/chat` with `{ "message": "Find a vegetarian dosa", "conversation_id": "optional" }`
 
 `POST /api/chat` returns `text/event-stream`. If the LLM is not configured, the stream reports `LLM_NOT_CONFIGURED`. If the provider fails, the stream reports a sanitized `LLM_PROVIDER_ERROR`. Scripted replies are for development and automated checks only.
+
+A mixed approval such as `haan, lekin do kar do` is a cart change, not consent to place an order. If the change is rejected, the server restates the actual cart and requires a fresh preview plus a new approval. In the latest live recheck, Gemini produced the preview; the later modification and approval checks were server-handled.
 
 Supported `LLM_PROVIDER` values: `openai`, `groq`, `openrouter`, `gemini`, `openai-compatible`.
 

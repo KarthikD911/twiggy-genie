@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Twiggy Genie is a trustworthy AI food concierge powered by MCP. The current milestone adds the product chat workspace, live cart, Safety Receipt, Genie Connect, and simulated order tracking on top of auth, carts, checkout, MCP, and the Genie agent.
+Twiggy Genie is a trustworthy AI food concierge powered by MCP. The current local milestone adds Hinglish ordering support and preference memory on top of auth, carts, checkout, MCP, Genie chat, and simulated order tracking.
 
 See [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) for the full product scope, including live SSE tracking, preference memory, Hinglish, voice, and the evaluation showcase. AI assistance is recorded in [AI_USAGE.md](AI_USAGE.md).
 
@@ -18,10 +18,12 @@ Working now:
 - Genie conversation state, streamed `/api/chat`, and approval gates
 - Responsive chat workspace with Discover, live cart, Safety Receipt, orders, profile, and Genie Connect
 - Safety Receipt checks computed on the server from the current cart and profile
+- English, Hindi, and Hinglish requests with the same diet, allergen, budget, ETA, and approval gates
+- Preference memory from delivered orders, with opt-out, clear, and no automatic reorder
 
-Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks.
+Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks. In the latest Hinglish recheck, Gemini previewed one Idli Sambar; the later rejected quantity change and approval gate were handled by the server.
 
-A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. Not implemented yet: preference memory, dedicated Hinglish support, voice, the evaluation showcase, targeted live injection and duplicate-ID tests, and the remaining 15 sample intents.
+A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. That deployed revision includes the earlier wording and SSE milestone. Local development and the current Render app share the same Neon database. Migration `0004_preference_memory` is already applied there and was reported as backward-compatible with the deployed code. Hinglish support and preference memory are currently local only. Not implemented yet: voice, the evaluation showcase, targeted live injection and duplicate-ID tests, and the remaining 15 sample intents.
 
 ## Requirements
 
@@ -186,8 +188,8 @@ NODE_ENV=production SERVE_WEB=true npm start
 
 The production server can serve the built frontend, `/api`, streaming `/api/chat`, and authenticated `/mcp` from one origin. It binds to `0.0.0.0` and the host `PORT`. Set `APP_URL`, `PUBLIC_API_URL`, `ALLOWED_ORIGINS`, and `MCP_BASE_URL` to the public HTTPS URLs. Keep `DATABASE_URL`, `AUTH_SECRET`, and `LLM_API_KEY` only in host environment variables. Render preparation is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-The public repository does not include the catalogue files. A hosted Neon database that was already seeded can continue to serve restaurant and dish rows. A fresh database still needs the original dataset files on a trusted machine before `npm run db:migrate` and `npm run db:seed`.
+The public repository does not include the catalogue files. A hosted Neon database that was already seeded can continue to serve restaurant and dish rows. Local development and the current Render app share that Neon database. Migration `0004_preference_memory` is already applied there. A fresh database still needs the original dataset files on a trusted machine before `npm run db:migrate` and `npm run db:seed`. Do not remigrate the shared database unless a later deploy requires it.
 
 ## Next step
 
-Do not paste keys into chat. Remaining work includes targeted live injection and duplicate-ID tests, preference memory, Hinglish, the evaluation showcase, the remaining 15 sample intents, and deploying or rechecking this SSE milestone on Render.
+Do not paste keys into chat. The shared Neon database already has migration `0004_preference_memory`. Try Hinglish in chat, for example `₹300 ke andar kuch teekha veg chahiye`. Preference memory appears on Profile after a delivered order. Remaining work includes targeted live injection and duplicate-ID tests, voice, the evaluation showcase, the remaining 15 sample intents, and deploying this Hinglish and memory milestone.

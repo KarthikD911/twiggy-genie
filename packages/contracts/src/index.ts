@@ -132,6 +132,10 @@ export const budgetConfirmSchema = z.object({
   approval_id: z.string().trim().min(1),
 });
 
+export const preferenceMemoryPatchSchema = z.object({
+  enabled: z.boolean(),
+});
+
 export const chatBodySchema = z.object({
   conversation_id: z.string().trim().min(1).optional(),
   message: z.string().trim().min(1).max(4000),

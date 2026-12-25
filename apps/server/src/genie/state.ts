@@ -19,6 +19,9 @@ export type ConversationConstraints = {
   spicePreference?: number;
   minSpiceLevel?: number;
   quantity?: number;
+  excludeAllergens?: string[];
+  preferFast?: boolean;
+  dietHint?: "veg";
 };
 
 export type PendingPreview = {
@@ -39,6 +42,7 @@ export type ConversationState = {
   pendingPreview?: PendingPreview;
   previewApproved: boolean;
   highValueApproved: boolean;
+  requiresFreshPreview?: boolean;
 };
 
 export function emptyConversationState(): ConversationState {
@@ -46,6 +50,7 @@ export function emptyConversationState(): ConversationState {
     constraints: {},
     previewApproved: false,
     highValueApproved: false,
+    requiresFreshPreview: false,
   };
 }
 

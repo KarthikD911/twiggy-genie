@@ -12,6 +12,7 @@ import {
   loginBodySchema,
   menuQuerySchema,
   placeOrderSchema,
+  preferenceMemoryPatchSchema,
   previewOrderSchema,
   profilePatchSchema,
   replaceCartItemSchema,
@@ -27,6 +28,11 @@ import { getProfile, updateProfile } from "./auth/profile.js";
 import { addCartItem, removeCartItem, replaceCartItem, updateCartItem, viewCart } from "./commerce/cart.js";
 import { getMenu } from "./commerce/menu.js";
 import { cancelOrder, getSafetyReceipt, listOrders, placeOrder, previewOrder, trackOrder } from "./commerce/orders.js";
+import {
+  clearPreferenceMemory,
+  getPreferenceMemory,
+  setPreferenceMemoryEnabled,
+} from "./commerce/preference-memory.js";
 import { openOrderEventStream, OrderEventHub, writeOrderSnapshot } from "./commerce/order-events.js";
 import { searchRestaurants } from "./commerce/restaurants.js";
 import { env } from "./config.js";
@@ -219,6 +225,34 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
       const body = parseBody(budgetConfirmSchema, req.body);
       const db = requireDatabase(database.db);
       res.json(await confirmBudgetIncrease(db, env.authSecret, req.user!.id, body.approval_id));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/preferences/memory", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = requireDatabase(database.db);
+      res.json(await getPreferenceMemory(db, req.user!.id));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch("/api/preferences/memory", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const body = parseBody(preferenceMemoryPatchSchema, req.body ?? {});
+      const db = requireDatabase(database.db);
+      res.json(await setPreferenceMemoryEnabled(db, req.user!.id, body.enabled));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/preferences/memory/clear", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const db = requireDatabase(database.db);
+      res.json(await clearPreferenceMemory(db, req.user!.id));
     } catch (error) {
       next(error);
     }

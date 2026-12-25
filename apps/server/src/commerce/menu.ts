@@ -118,6 +118,7 @@ export async function getDishOfferForUser(db: Database, userId: string, dishId: 
       jainFriendly: dishes.jainFriendly,
       allergens: dishes.allergens,
       spiceLevel: dishes.spiceLevel,
+      rating: dishes.rating,
       prepMinutes: dishes.prepMinutes,
       restaurantId: restaurants.id,
       restaurantName: restaurants.name,
@@ -148,6 +149,7 @@ export async function getDishOfferForUser(db: Database, userId: string, dishId: 
     jain_friendly: dish.jainFriendly,
     allergens: dish.allergens,
     spice_level: dish.spiceLevel,
+    rating: dish.rating,
     restaurant_id: dish.restaurantId,
     restaurant_name: dish.restaurantName,
     delivery_eta_minutes: dishDeliveryEtaMinutes(
