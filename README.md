@@ -26,7 +26,14 @@ Final live evaluation, December 27, 2026, recorded on clean evaluator commit `16
 
 **Intent 5 remains a strict failure:** the expected above-₹2,000 order with a second confirmation was not observed. Pune has no paneer biryani in the supplied catalogue; the separate availability-aware check passed. The strict score is not inflated. A separate deterministic integration test demonstrated the second confirmation using an available dish. The recorded revision is the evaluator checkout, not an independently attested server build.
 
-Release verification: on the evaluated application revision, the author ran TypeScript checks, lint, production build, **178 unit tests and 19 focused integration tests** successfully. The subsequent voice privacy patch passed 11 focused voice tests, frontend typecheck and targeted lint in the source workspace; the author tested voice locally. Render screenshots showed deployments of `6c9921c` and the later `13f8315` (December 27, 2026). The author checked the public Discover and simulated Orders UI. The 40-case evaluation was not rerun after the frontend-only voice and documentation changes; its recorded revision remains unchanged. These checks are not a comprehensive security audit.
+Release verification: on the evaluated application revision, the author ran TypeScript checks, lint, production build, **178 unit tests and 19 focused integration tests** successfully. The subsequent voice privacy patch passed 11 focused voice tests, frontend typecheck and targeted lint in the source workspace; the author tested voice locally. Render screenshots showed deployments of `6c9921c` and the later `13f8315` (December 27, 2026). The author checked the public Discover and simulated Orders UI. The 40-case evaluation was not rerun after later voice, search-relevance, imagery and category-browsing fixes; its recorded revision remains unchanged. These checks are not a comprehensive security audit.
+
+### Later release verification (December 27, 2026)
+
+- Latest application code commit: `09273b7` (category browsing and quantity-word search fix), pushed after the illustrative dish-image update `77501c0`.
+- Author-reported public smoke checks before the category fix: production health and database connected; fresh evaluation token, authenticated external SDK connection, all eight required MCP tool names with input/output schemas, and authenticated cart access; 13/13 targeted tests passed (including rejected allergens, diet, budget, closed restaurants and invalid/cross-user confirmations). No actual order was intentionally completed.
+- Warm HTTP measurements from five requests each: mean health response 126 ms and restaurant catalogue response 102 ms, all HTTP 200. These are client-observed endpoint timings, not cold-start or agent latency measurements.
+- The category-browsing fix passed 202/202 unit tests in the source workspace, server typecheck and targeted lint. The author independently ran 46/46 chat-reliability tests and pushed the fix. These are regression checks, not a new 40-intent live evaluation.
 
 ## Try the demo
 
