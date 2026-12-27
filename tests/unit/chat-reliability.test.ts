@@ -209,6 +209,41 @@ describe("chat reliability", () => {
     expect(mergeConstraints({query: "dosa", maxEtaMinutes: 30}, "Find a dessert under ₹150.")).not.toHaveProperty("maxEtaMinutes");
   });
 
+  it.each([
+    "please show me all desserts",
+    "show all of the available desserts",
+    "all desserts",
+    "all desserts under ₹300",
+    "show me all the dessert options",
+  ])("treats %s as a fresh category browse, not a literal dish name", async (message) => {
+    mocks.request.requestBudgetPaise = 30000;
+    mocks.request.requestExcludeAllergens = ["shellfish"];
+    mocks.stored.state = { ...emptyConversationState(), constraints: {
+      query: "dosa", cuisine: "South Indian", minSpiceLevel: 3, maxEtaMinutes: 20,
+    } };
+    const { result, done } = await turn(message);
+    expect(result.state.constraints).toMatchObject({
+      cuisine: "Desserts", maxBudgetRupees: 300, excludeAllergens: ["shellfish"], dietHint: "veg",
+    });
+    expect(result.state.constraints).not.toHaveProperty("query");
+    expect(result.state.constraints).not.toHaveProperty("minSpiceLevel");
+    expect(result.state.constraints).not.toHaveProperty("maxEtaMinutes");
+    expect(done?.recommendations.map(card => card.dish_id)).toEqual(["D2"]);
+    expect(mocks.search.mock.calls[0]?.[1]).toMatchObject({
+      cuisine: "Desserts", max_price: 300, exclude_allergens: ["shellfish"], diet: "veg", is_open: true,
+    });
+    expect(mocks.search.mock.calls[0]?.[1]).not.toHaveProperty("query");
+    expect(mocks.search.mock.calls.map(([name]) => name)).toEqual(["search_restaurants"]);
+  });
+
+  it("keeps a named dish and unknown dish targets when browsing all options", () => {
+    expect(mergeConstraints({}, "Show me all paneer biryani under ₹300")).toMatchObject({ query: "paneer biryani", maxBudgetRupees: 300 });
+    expect(mergeConstraints({}, "Show me all sushi under ₹300")).toMatchObject({ query: "sushi", maxBudgetRupees: 300 });
+    expect(mergeConstraints({}, "Show me all Chinese dishes")).toEqual({ cuisine: "Chinese" });
+    expect(mergeConstraints({}, "Show me all Jain desserts without peanuts")).toMatchObject({ cuisine: "Desserts", dietHint: "jain", excludeAllergens: ["peanut"] });
+    expect(mergeConstraints({}, "Show me all Jain desserts without peanuts")).not.toHaveProperty("query");
+  });
+
   it("uses cuisine and Jain eligibility from actual catalogue data", () => {
     const c = mergeConstraints({}, "Find a Jain dessert under ₹150");
     expect(applyConstraintArgs("search_restaurants", { query: "dessert", diet: "nonveg" }, c))

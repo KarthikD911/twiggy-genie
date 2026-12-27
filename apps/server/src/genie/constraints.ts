@@ -55,7 +55,7 @@ function explicitDishQuery(message: string): string | undefined {
 
   let phrase = text.slice(match ? match.index + match[0].length : 0)
     .split(/\s+(?:(?:under|below|within|less than|up to|at most|for|around)\s*₹?\s*\d|(?:in|within|from|at)\s+|(?:without|excluding|avoid|no)\s+|that (?:arrives|costs)|with (?:no|a budget)|and (?:i am|i'm|no|do not|don't|never)|ke andar)|[.!?,;]/i)[0]!.trim();
-  phrase = phrase.replace(/^(?:(?:a|an|some|any|the|please|options? for|(?:some(?:thing)?|dishes?|food) (?:like|similar to|related to|with)|mujhe|(?:\d+|one|two|three|four)\s+(?:plates?|portions?|servings?)\s+of|vegetarian|non[- ]?vegetarian|non[- ]?veg|jain|eggetarian|healthy|nutritious|light|comforting|comfort|and|quick|fast|cheap|affordable|mild|very spicy|spicy|not spicy)\s+)+/i, "")
+  phrase = phrase.replace(/^(?:(?:a|an|some|any|the|all(?: of)?|every|available|please|options? for|(?:some(?:thing)?|dishes?|food) (?:like|similar to|related to|with)|mujhe|(?:\d+|one|two|three|four)\s+(?:plates?|portions?|servings?)\s+of|vegetarian|non[- ]?vegetarian|non[- ]?veg|jain|eggetarian|healthy|nutritious|light|comforting|comfort|and|quick|fast|cheap|affordable|mild|very spicy|spicy|not spicy)\s+)+/i, "")
     .replace(/(?:\s+(?:please|chahiye|for me|for (?:one|two|three|four|lunch|dinner|breakfast)|food|dish|dishes|options|recommendations|meal|lunch|dinner|breakfast))+$/i, "").trim();
   if (!phrase || !/^[a-z][a-z\s'-]*$/i.test(phrase)) return;
   if (/\b(?:something|anything|more|other|alternatives?|cheaper|faster|less spicy|my usual|menu|restaurant|recommend|orders?|cart|checkout|preview|approval|no|without|avoid|except|budget|filters?|profile|preferences?|saved diet|active diet|safety receipt|allergens?|allergic|chahiye|khana|kuch|teekha|tikha|chatpata|bhook)\b/i.test(phrase)) return;
@@ -72,7 +72,11 @@ export function isNewFoodRequest(message: string): boolean {
   const newRequest = /\b(find|show|suggest|recommend|give me|looking for|i want|i need|something|chahiye|kuch|bhook lagi)\b/i.test(text) || /कुछ/.test(text) || /^(?:(?:a|some|healthy|comforting|comfort|quick|vegetarian|veg|jain|spicy)\s+)*(?:lunch|dinner|breakfast|dessert|meal|food|chinese food)(?:\s+for me)?(?:\s+(?:under|below|within)\s*₹?\s*\d+)?[.!?]*$/i.test(text);
   const relative = /\b(more spicy|less spicy|more options|cheaper|faster|same|another|instead of|make it|those|that one|this one)\b/i.test(text);
   const foodSwitch = /^(?:what about|how about|try|instead show(?: me)?|switch to)\s+/i.test(text);
-  const cuisineOnly = CUISINES.some((name) => new RegExp(`^${name}(?: food| dishes)?[.!?]*$`, "i").test(text));
+  // Category browsing (including bare "all desserts") starts a fresh
+  // search just like the unqualified cuisine name.
+  const cuisineOnly = CUISINES.some((name) => new RegExp(
+    `^(?:(?:all(?: of)?|every|the|available|any|some|a|an|veg|vegetarian|jain)\\s+)*(?:${name === "Desserts" ? "desserts?" : name})(?: food| dishes| options)?(?:\\s+(?:under|below|within|without|excluding|avoid|no)\\b.*)?[.!?]*$`, "i",
+  ).test(text));
   const dish = text.match(FOOD_QUERY);
   const bareDish = Boolean(dish && /^(?:(?:a|some|veg|vegetarian|jain|spicy)\s+)*$/i.test(text.slice(0, dish.index)) && /^(?:\s*(?:please|for me|under .+|within .+))?[.!?]*$/i.test(text.slice((dish.index ?? 0) + dish[0].length)));
   return !relative && (Boolean(explicitDishQuery(text)) || /\b(?:find|show|suggest|recommend|give me|i want)\s+(?:me\s+)?(?:something|anything)\b/i.test(text) || (newRequest || bareDish || foodSwitch || cuisineOnly) && (
