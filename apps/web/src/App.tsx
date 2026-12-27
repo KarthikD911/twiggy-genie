@@ -11,6 +11,7 @@ import { VoiceInput } from "./components/VoiceInput";
 import { appendTranscript } from "./voice";
 import type { AuthSubmission } from "./auth-form";
 import { GenieDishCards, InlineTrace, QuickReplies } from "./components/GenieTurn";
+import { DishPhoto } from "./components/DishPhoto";
 import { DiscoverRecovery, MemoryVault, OrderCard, budgetRecovery, reorderPlan } from "./components/ConsumerPages";
 import { cardAddBlock, cardSwitchBlock, previewMatchesCart, restoreTurnTraces } from "./chat-presentation";
 import { visibleOrderingRecommendations } from "./recommendations";
@@ -33,16 +34,6 @@ const FOOD_CATEGORIES = [
   ["Dosa", "dosa"], ["Paneer", "paneer"], ["Chinese", "noodles"],
   ["Biryani", "biryani"], ["Chaat", "chaat"], ["Desserts", "dessert"],
 ] as const;
-
-function foodCategory(name: string) {
-  if (/dosa|uttapam/i.test(name)) return "dosa";
-  if (/paneer/i.test(name)) return "paneer";
-  if (/noodle|chow mein|hakka/i.test(name)) return "noodles";
-  if (/biryani/i.test(name)) return "biryani";
-  if (/chaat|puri|bhel/i.test(name)) return "chaat";
-  if (/rasmalai/i.test(name)) return "dessert";
-  return null;
-}
 
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">✦</span><span>Twiggy<span className="brand-accent"> Genie</span></span></div>;
@@ -1150,7 +1141,7 @@ export function App() {
               <div className={`category-grid ${discoverSearched ? "categories-compact" : ""}`}>
                 {FOOD_CATEGORIES.map(([query, category]) => <button key={query} type="button" disabled={busy} aria-pressed={discoverSearched && discoverSubmitted === query} className="category-button" onClick={() => void runDiscover(query)}><span className={`food-image food-${category}`} aria-hidden="true" /><span>{query}</span></button>)}
               </div>
-              <p className="image-disclaimer">Food images are illustrative. To search a restaurant, enter its full name or use restaurant: followed by its name.</p>
+              <p className="image-disclaimer">Food images are illustrative, including AI-generated images. To search a restaurant, enter its full name or use restaurant: followed by its name.</p>
               {profile && cart && <RequestSettings id="discover-active-filters" profile={profile} cart={cart} busy={busy} onSave={saveRequestSettings} onClearAllergens={() => void updateRequestSettings({ exclude_allergens: [] })} />}
               {discoverSearched && !discoverLoading && !discoverFailed && discoverSubmitted && <p className="consumer-muted">Results for “{discoverSubmitted}”</p>}
               {discoverLoading && <div aria-label="Searching the catalogue" role="status"><p className="chat-progress mt-3"><span className="spinner" />Searching the catalogue…</p><div className="loading-grid"><span/><span/></div></div>}
@@ -1337,9 +1328,8 @@ function RecommendationGrid({ items, onAdd, onQuantity, onSwitch, busy, cart, pr
         const blocked = cardAddBlock(item, cart, profile);
         const switching = blocked === "Your cart is from another restaurant.";
         const switchBlock = switching ? cardSwitchBlock(item, cart, profile) : null;
-        const category = foodCategory(item.name);
         return <article key={item.dish_id} className="dish-card discover-dish">
-          {category ? <div className={`dish-photo food-image food-${category}`} role="img" aria-label={`Illustrative ${category} image`}><span>Illustrative</span></div> : <div className="discover-photo-placeholder"><span aria-hidden="true">♨</span><small>No photo available</small></div>}
+          <DishPhoto name={item.name} />
           <div className="flex items-start justify-between gap-2">
             <p className="restaurant-label">{item.restaurant_name}</p>
             <span className="rating">★ {item.rating}</span>

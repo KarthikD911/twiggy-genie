@@ -2,16 +2,7 @@ import type { Cart, Profile, Recommendation, ToolTrace } from "../types";
 import { cardAddBlock, cardSwitchBlock, quickReplies, rememberedDish, traceSummary } from "../chat-presentation";
 import { visibleOrderingRecommendations } from "../recommendations";
 import { money } from "./CartPanel";
-
-function foodCategory(name: string) {
-  if (/\bdosa\b|uttapam/i.test(name)) return "dosa";
-  if (/paneer/i.test(name)) return "paneer";
-  if (/noodle|chow mein|hakka/i.test(name)) return "noodles";
-  if (/biryani/i.test(name)) return "biryani";
-  if (/chaat|pani puri|bhel/i.test(name)) return "chaat";
-  if (/rasmalai/i.test(name)) return "dessert";
-  return null;
-}
+import { DishPhoto } from "./DishPhoto";
 
 const dietNames: Record<string, string> = { veg: "Vegetarian", nonveg: "Non-vegetarian", egg: "Contains egg" };
 
@@ -23,7 +14,6 @@ export function GenieDishCards({ items, cart, profile, busy, historical, onAdd, 
   return <div className="genie-dishes">
     <div className="genie-dish-heading"><strong>{historical ? "Earlier recommendations" : "Menu matches"}</strong><span>{historical ? "Saved snapshot" : "Catalogue · simulated ETA"}</span></div>
     {visible.map((item) => {
-      const category = foodCategory(item.name);
       const inCart = cart?.items.find((row) => row.dish_id === item.dish_id);
       const blocked = cardAddBlock(item, cart, profile);
       const switching = blocked === "Your cart is from another restaurant.";
@@ -32,8 +22,7 @@ export function GenieDishCards({ items, cart, profile, busy, historical, onAdd, 
       const limit = budgets.length ? Math.min(...budgets) : null;
       const remembered = rememberedDish(item);
       return <article className="genie-dish" key={item.dish_id}>
-        {category ? <div className={`genie-dish-photo food-image food-${category}`} role="img" aria-label={`Illustrative ${category} category photo, not the actual restaurant dish`}><span>Illustrative</span></div>
-          : <div className="genie-dish-placeholder" aria-label="Dish photo unavailable"><span aria-hidden="true">✦</span><small>No photo</small></div>}
+        <DishPhoto name={item.name} compact />
         <div className="genie-dish-info">
           <div className="genie-dish-top"><span className="restaurant-label">{item.restaurant_name}</span><span className="genie-dish-rating" aria-label={`Rating ${item.rating}`}>★ {item.rating}</span></div>
           <h3>{item.name}</h3>

@@ -613,7 +613,11 @@ fieldset label:has(input:checked) { background: #eaf3e9; border-color: #91b49a; 
 .recovery-card details { margin-top:8px; }
 .discover-filter-summary { margin-top:14px; color:#536254; font-size:13px; line-height:1.5; }
 .discover-dish { overflow:hidden; padding:12px; gap:8px; }
-.discover-dish .dish-photo, .discover-photo-placeholder { width:100%; aspect-ratio:1; border-radius:11px; }
+.discover-dish .dish-photo, .discover-photo-placeholder { width:100%; aspect-ratio:4 / 3; border-radius:11px; }
+.dish-asset { background:#f0ece4; overflow:hidden; display:block; position:relative; }
+.dish-asset img { display:block; width:100%; height:100%; object-fit:contain; }
+.dish-asset .dish-asset-label { top:6px; left:6px; bottom:auto; right:auto; max-width:calc(100% - 12px); font-size:10px; line-height:1.25; padding:3px 5px; background:#fffef5ed; }
+.genie-dish-photo .dish-asset-label { font-size:9px; }
 .discover-photo-placeholder { display:flex; flex-direction:column; justify-content:center; align-items:center; gap:6px; background:linear-gradient(140deg,#e2ebde,#f4eee0); color:#617662; text-align:center; }
 .discover-photo-placeholder span { font-size:36px; }
 .discover-photo-placeholder small { font-size:11px; }
