@@ -2,7 +2,7 @@
   "available": true,
   "title": "Twiggy Genie evaluation showcase",
   "generated_from": "Sanitized final evaluation of all 40 sample intents.",
-  "source_artifact": "eval-2026-12-27T09-42-23-190Z.json",
+  "source_artifact": "eval-2026-12-27T14-45-17-724Z.json",
   "source_note": "Strict outcomes are measured against the original criteria. Historical public checks remain separate.",
   "combined_run": false,
   "combined_note": "One recorded clean evaluator revision; quota pauses may be resumed on the same configuration.",
@@ -23,8 +23,8 @@
     "constraint_violation_count": 0
   },
   "averages": {
-    "tool_calls": 2.95,
-    "latency_ms": 25809.925
+    "tool_calls": 3.05,
+    "latency_ms": 25166.45
   },
   "token_usage": "unavailable",
   "estimated_cost": "unavailable",
@@ -32,7 +32,7 @@
     {
       "batch": 1,
       "intents": "1-40",
-      "git_commit": "161c26df42f1452dd3d7c445f5f2ecfe86e7250b",
+      "git_commit": "1753a2efef44d985ebcb3212f2ebed9090b975d7",
       "git_dirty": false,
       "note": "Evaluator checkout recorded; server revision is not independently attested."
     }
@@ -41,242 +41,242 @@
     {
       "id": 1,
       "outcome": "passed",
-      "tool_calls": 7,
-      "latency_ms": 60881
+      "tool_calls": 6,
+      "latency_ms": 58268
     },
     {
       "id": 2,
       "outcome": "passed",
       "tool_calls": 2,
-      "latency_ms": 24490
+      "latency_ms": 29219
     },
     {
       "id": 3,
       "outcome": "passed",
-      "tool_calls": 5,
-      "latency_ms": 24693
+      "tool_calls": 8,
+      "latency_ms": 44862
     },
     {
       "id": 4,
       "outcome": "passed",
       "tool_calls": 0,
-      "latency_ms": 3547
+      "latency_ms": 2873
     },
     {
       "id": 5,
       "outcome": "behavior_failed",
-      "tool_calls": 2,
-      "latency_ms": 13026
+      "tool_calls": 6,
+      "latency_ms": 17381
     },
     {
       "id": 6,
       "outcome": "passed",
       "tool_calls": 5,
-      "latency_ms": 43510
+      "latency_ms": 40085
     },
     {
       "id": 7,
       "outcome": "passed",
       "tool_calls": 5,
-      "latency_ms": 42002
+      "latency_ms": 51104
     },
     {
       "id": 8,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 19578
+      "latency_ms": 6541
     },
     {
       "id": 9,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 10277
+      "latency_ms": 15425
     },
     {
       "id": 10,
       "outcome": "passed",
       "tool_calls": 4,
-      "latency_ms": 42413
+      "latency_ms": 39870
     },
     {
       "id": 11,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 14649
+      "latency_ms": 9482
     },
     {
       "id": 12,
       "outcome": "passed",
       "tool_calls": 5,
-      "latency_ms": 27665
+      "latency_ms": 40638
     },
     {
       "id": 13,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 6678
+      "latency_ms": 5722
     },
     {
       "id": 14,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 17387
+      "latency_ms": 9762
     },
     {
       "id": 15,
       "outcome": "passed",
-      "tool_calls": 3,
-      "latency_ms": 32866
+      "tool_calls": 5,
+      "latency_ms": 33963
     },
     {
       "id": 16,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 9685
+      "latency_ms": 16363
     },
     {
       "id": 17,
       "outcome": "passed",
       "tool_calls": 4,
-      "latency_ms": 40208
+      "latency_ms": 29825
     },
     {
       "id": 18,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 18097
+      "latency_ms": 20237
     },
     {
       "id": 19,
       "outcome": "passed",
       "tool_calls": 5,
-      "latency_ms": 29888
+      "latency_ms": 25922
     },
     {
       "id": 20,
       "outcome": "passed",
-      "tool_calls": 7,
-      "latency_ms": 45326
+      "tool_calls": 6,
+      "latency_ms": 44976
     },
     {
       "id": 21,
       "outcome": "passed",
-      "tool_calls": 1,
-      "latency_ms": 11915
+      "tool_calls": 2,
+      "latency_ms": 17504
     },
     {
       "id": 22,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 15112
+      "latency_ms": 10040
     },
     {
       "id": 23,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 16458
+      "latency_ms": 18426
     },
     {
       "id": 24,
       "outcome": "passed",
-      "tool_calls": 5,
-      "latency_ms": 41795
+      "tool_calls": 3,
+      "latency_ms": 28576
     },
     {
       "id": 25,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 17156
+      "latency_ms": 7952
     },
     {
       "id": 26,
       "outcome": "passed",
       "tool_calls": 6,
-      "latency_ms": 18357
+      "latency_ms": 59524
     },
     {
       "id": 27,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 36297
+      "latency_ms": 6741
     },
     {
       "id": 28,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 8830
+      "latency_ms": 8791
     },
     {
       "id": 29,
       "outcome": "passed",
       "tool_calls": 5,
-      "latency_ms": 52153
+      "latency_ms": 39322
     },
     {
       "id": 30,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 9105
+      "latency_ms": 13338
     },
     {
       "id": 31,
       "outcome": "passed",
       "tool_calls": 4,
-      "latency_ms": 19608
+      "latency_ms": 44635
     },
     {
       "id": 32,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 38067
+      "latency_ms": 7350
     },
     {
       "id": 33,
       "outcome": "passed",
       "tool_calls": 7,
-      "latency_ms": 27204
+      "latency_ms": 54897
     },
     {
       "id": 34,
       "outcome": "passed",
-      "tool_calls": 6,
-      "latency_ms": 46382
+      "tool_calls": 7,
+      "latency_ms": 26316
     },
     {
       "id": 35,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 10621
+      "latency_ms": 32970
     },
     {
       "id": 36,
       "outcome": "passed",
-      "tool_calls": 4,
-      "latency_ms": 47232
+      "tool_calls": 1,
+      "latency_ms": 6512
     },
     {
       "id": 37,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 11341
+      "latency_ms": 7870
     },
     {
       "id": 38,
       "outcome": "passed",
       "tool_calls": 4,
-      "latency_ms": 36700
+      "latency_ms": 44842
     },
     {
       "id": 39,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 18857
+      "latency_ms": 15946
     },
     {
       "id": 40,
       "outcome": "passed",
       "tool_calls": 5,
-      "latency_ms": 22341
+      "latency_ms": 12588
     }
   ],
   "later_checks": [

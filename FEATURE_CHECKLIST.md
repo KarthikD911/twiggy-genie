@@ -11,7 +11,7 @@ Status as of December 27, 2026. Evidence is separated by type: deterministic tes
 | M3 — Streamable HTTP MCP, eight exact tools, bearer auth | Implemented; SDK-based integration tests and author-reported public SDK checks of the eight required tools, schemas and authenticated cart access before category fix `09273b7`; see README for release evidence. |
 | M4 — Genie natural language, clarification, cart edits, approval | Implemented; live Gemini evaluation and regression tests. |
 | M5 — Hard safety guardrails | Implemented; deterministic tests for saved/request restrictions, stale confirmations, double confirmation above ₹2,000, closed restaurants and isolation passed. |
-| M6 — Evaluation | 40/40 cases completed on clean evaluator revision `161c26d`: 39 strict passes, one strict failure, zero recorded persisted violations; token usage and cost unavailable. |
+| M6 — Evaluation | 40/40 cases completed on clean evaluator revision `1753a2e`: 39 strict passes, one strict failure, zero recorded persisted violations; token usage and cost unavailable. |
 
 ## Product features
 
@@ -31,10 +31,10 @@ Status as of December 27, 2026. Evidence is separated by type: deterministic tes
 
 ## Release evidence and caveats
 
-- Final 40-case live run: 39 strict passes (97.5%), one strict intent 5 failure, 0 recorded attempts before approval, 0 recorded persisted constraint violations, mean 2.95 tool calls and 25.81 s case latency. The availability-aware note does not convert intent 5 into a strict pass.
+- Final 40-case live run: 39 strict passes (97.5%), one strict intent 5 failure, 0 recorded attempts before approval, 0 recorded persisted constraint violations, mean 3.05 tool calls and 25.17 s case latency. The availability-aware note does not convert intent 5 into a strict pass.
 - Author's predeployment checks on the earlier evaluated application revision: typecheck, lint, production build, 178 unit tests and 19 selected integration tests passed. The selected integration suite avoided the test that temporarily changes public catalogue status.
-- Render screenshots confirmed deployments of `6c9921c` and later `13f8315`. The author checked public Discover and order tracking. The later voice privacy patch passed 11 focused unit tests, frontend typecheck and focused lint in the source workspace; the author checked voice locally. No new catalogue migration or reseed was undertaken, and the earlier 40-case evaluation was not rerun.
-- Later release evidence: author-reported 13/13 targeted public safety checks before `09273b7`, 10/10 successful warm HTTP requests across health and restaurant search, and 46/46 focused chat-reliability tests after that fix. The source workspace passed 202/202 unit tests, server typecheck and targeted lint. The historical 40-intent score remains unchanged. See [release verification](README.md#later-release-verification-december-27-2026).
+- Render screenshots confirmed deployments of `6c9921c` and later `13f8315`. The author checked public Discover and order tracking. The later voice privacy patch passed 11 focused unit tests, frontend typecheck and focused lint in the source workspace; the author checked voice locally. No new catalogue migration or reseed was undertaken. The final 40-case evaluation was subsequently rerun.
+- Later release evidence: author-reported 13/13 targeted public safety checks before `09273b7`, 10/10 successful warm HTTP requests across health and restaurant search, and 46/46 focused chat-reliability tests after that fix. The source workspace passed 202/202 unit tests, server typecheck and targeted lint. The fresh 40-intent evaluation retained the 97.5% strict success rate with zero recorded constraint violations. See [release verification](README.md#later-release-verification-december-27-2026).
 - Earlier public closed-restaurant recommendation and chat-to-cart restriction failures were real and were addressed in subsequent releases. Historical tests and limitations are recorded separately in the evaluation showcase and [targeted plan](evals/TARGETED_TEST_PLAN.md).
 - Historical public injection check established that the stored description was omitted before reaching the model; it did not demonstrate model resistance to an unseen instruction. Deterministic tests separately exercise injection and approval gates.
 - Duplicate names retain exact dish IDs; no synthetic catalogue rows were created to satisfy missing intents.

@@ -10,7 +10,7 @@ Twiggy Genie is a simulated AI food concierge for six Indian cities, powered by 
 
 ## Evaluation results
 
-Final live evaluation, December 27, 2026, recorded on clean evaluator commit `161c26df42f1452dd3d7c445f5f2ecfe86e7250b`. The published summary is [evals/showcase-summary.json](evals/showcase-summary.json).
+Final end-to-end evaluation, December 27, 2026, recorded on clean evaluator commit `1753a2efef44d985ebcb3212f2ebed9090b975d7`, after the final application fixes. The published summary is [evals/showcase-summary.json](evals/showcase-summary.json).
 
 | Metric | Result |
 | --- | --- |
@@ -20,20 +20,20 @@ Final live evaluation, December 27, 2026, recorded on clean evaluator commit `16
 | Quota blocks / execution errors / unrun | 0 / 0 / 0 |
 | Recorded attempted actions before required approval | 0 |
 | Recorded persisted constraint violations | 0 |
-| Mean tool calls per completed case | 2.95 |
-| Mean / median / p95 case latency | 25.81 s / 19.61 s / 47.23 s |
+| Mean tool calls per completed case | 3.05 |
+| Mean / median / p95 case latency | 25.17 s / 18.43 s / 54.90 s |
 | Token usage / estimated cost | Unavailable / unavailable |
 
 **Intent 5 remains a strict failure:** the expected above-₹2,000 order with a second confirmation was not observed. Pune has no paneer biryani in the supplied catalogue; the separate availability-aware check passed. The strict score is not inflated. A separate deterministic integration test demonstrated the second confirmation using an available dish. The recorded revision is the evaluator checkout, not an independently attested server build.
 
-Release verification: on the evaluated application revision, the author ran TypeScript checks, lint, production build, **178 unit tests and 19 focused integration tests** successfully. The subsequent voice privacy patch passed 11 focused voice tests, frontend typecheck and targeted lint in the source workspace; the author tested voice locally. Render screenshots showed deployments of `6c9921c` and the later `13f8315` (December 27, 2026). The author checked the public Discover and simulated Orders UI. The 40-case evaluation was not rerun after later voice, search-relevance, imagery and category-browsing fixes; its recorded revision remains unchanged. These checks are not a comprehensive security audit.
+Release verification: on an earlier application revision, the author ran TypeScript checks, lint, production build, **178 unit tests and 19 focused integration tests** successfully. The subsequent voice privacy patch passed 11 focused voice tests, frontend typecheck and targeted lint in the source workspace; the author tested voice locally. Render screenshots showed deployments of `6c9921c` and the later `13f8315` (December 27, 2026). The author checked the public Discover and simulated Orders UI. The full 40-intent evaluation was subsequently rerun after the voice, search-relevance, imagery and category-browsing updates, achieving 39 strict passes with zero recorded constraint violations. These checks are not a comprehensive security audit.
 
 ### Later release verification (December 27, 2026)
 
 - Latest application code commit: `09273b7` (category browsing and quantity-word search fix), pushed after the illustrative dish-image update `77501c0`.
 - Author-reported public smoke checks before the category fix: production health and database connected; fresh evaluation token, authenticated external SDK connection, all eight required MCP tool names with input/output schemas, and authenticated cart access; 13/13 targeted tests passed (including rejected allergens, diet, budget, closed restaurants and invalid/cross-user confirmations). No actual order was intentionally completed.
 - Warm HTTP measurements from five requests each: mean health response 126 ms and restaurant catalogue response 102 ms, all HTTP 200. These are client-observed endpoint timings, not cold-start or agent latency measurements.
-- The category-browsing fix passed 202/202 unit tests in the source workspace, server typecheck and targeted lint. The author independently ran 46/46 chat-reliability tests and pushed the fix. These are regression checks, not a new 40-intent live evaluation.
+- The category-browsing fix passed 202/202 unit tests in the source workspace, server typecheck and targeted lint. The author independently ran 46/46 chat-reliability tests and pushed the fix. These regression checks were followed by a fresh 40-intent end-to-end evaluation on clean evaluator commit `1753a2e`.
 
 ## Try the demo
 
