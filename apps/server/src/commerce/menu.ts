@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lte } from "drizzle-orm";
 import {
   haversineKm,
   paiseToRupees,
@@ -8,12 +8,14 @@ import {
 import { dishDeliveryEtaMinutes, travelOnlyEtaMinutes } from "./eta.js";
 import {
   addresses,
+  carts,
   dishes,
   restaurants,
   userPreferences,
   type Database,
 } from "@twiggy/database";
 import { dietAllowsDish, type GuardDish, type GuardProfile } from "../guardrails/guard.js";
+import { cartRequestConstraintsFromRow, effectiveGuardProfile } from "./cart-constraints.js";
 import { AppError } from "../errors.js";
 import { searchRestaurants } from "./restaurants.js";
 import type { RestaurantSearchQuery } from "@twiggy/contracts";
@@ -34,7 +36,8 @@ async function loadUserContext(db: Database, userId: string) {
     allergens: preferences.allergens,
     defaultBudgetPaise: preferences.defaultBudgetPaise,
   };
-  return { profile, address, profileVersion: preferences.profileVersion };
+  const cart = (await db.select().from(carts).where(eq(carts.userId, userId)))[0];
+  return { profile: effectiveGuardProfile(profile, cartRequestConstraintsFromRow(cart ?? {})), address, profileVersion: preferences.profileVersion };
 }
 
 function dishEligible(profile: GuardProfile, dish: GuardDish, extraAllergens: string[] = []): boolean {
@@ -173,6 +176,7 @@ export async function getMenu(
     max_spice_level?: number;
     max_eta_minutes?: number;
     exclude_allergens?: string[];
+    diet?: string;
     limit?: number;
     offset?: number;
   } = {},
@@ -207,6 +211,8 @@ export async function getMenu(
     .orderBy(filters.min_spice_level !== undefined ? desc(dishes.spiceLevel) : asc(dishes.id), asc(dishes.id));
 
   const eligible = rows.filter((dish) => {
+    if (filters.diet && ["veg", "jain", "eggetarian", "nonveg"].includes(filters.diet) &&
+        !dietAllowsDish(filters.diet as Diet, { id: dish.id, vegType: dish.vegType, jainFriendly: dish.jainFriendly, allergens: dish.allergens, pricePaise: dish.pricePaise })) return false;
     if (
       !dishEligible(
         profile,
@@ -287,7 +293,7 @@ export async function searchRestaurantsForUser(
   const searchOffset = query.offset ?? 0;
   const openOnly = query.is_open ?? true;
   const dishConstrained =
-    Boolean(query.q) ||
+    Boolean(query.q) || Boolean(query.diet) ||
     query.min_spice_level !== undefined ||
     query.max_spice_level !== undefined ||
     query.max_price !== undefined ||
@@ -328,6 +334,17 @@ export async function searchRestaurantsForUser(
       ? Math.min(rupeesToPaise(query.budget), profile.defaultBudgetPaise ?? Number.POSITIVE_INFINITY)
       : profile.defaultBudgetPaise;
 
+  // Fetch the eligible restaurants' menus together, avoiding a sequential
+  // round-trip for every restaurant on a remote database.
+  const allDishRows = pagedRestaurants.length
+    ? await db.select().from(dishes).where(inArray(dishes.restaurantId, pagedRestaurants.map((row) => row.id))).orderBy(asc(dishes.id))
+    : [];
+  const dishesByRestaurant = new Map<string, typeof allDishRows>();
+  for (const dish of allDishRows) {
+    const group = dishesByRestaurant.get(dish.restaurantId) ?? [];
+    group.push(dish);
+    dishesByRestaurant.set(dish.restaurantId, group);
+  }
   const restaurantsWithDishes = [];
   for (const restaurant of pagedRestaurants) {
     const restaurantPoint = { latitude: restaurant.lat, longitude: restaurant.lng };
@@ -336,11 +353,7 @@ export async function searchRestaurantsForUser(
     if (query.max_eta_minutes !== undefined && eta > query.max_eta_minutes) {
       continue;
     }
-    const dishRows = await db
-      .select()
-      .from(dishes)
-      .where(eq(dishes.restaurantId, restaurant.id))
-      .orderBy(asc(dishes.id));
+    const dishRows = dishesByRestaurant.get(restaurant.id) ?? [];
     const eligible = selectDishesForQuery(
       dishRows.filter((dish) => {
         const guardDish = {
@@ -351,6 +364,8 @@ export async function searchRestaurantsForUser(
           pricePaise: dish.pricePaise,
         };
         if (!dishEligible(profile, guardDish, query.exclude_allergens ?? [])) return false;
+        if (query.diet && ["veg", "jain", "eggetarian", "nonveg"].includes(query.diet) &&
+            !dietAllowsDish(query.diet as Diet, guardDish)) return false;
         if (query.max_price !== undefined && dish.pricePaise > rupeesToPaise(query.max_price)) return false;
         if (query.min_spice_level !== undefined && dish.spiceLevel < query.min_spice_level) return false;
         if (query.max_spice_level !== undefined && dish.spiceLevel > query.max_spice_level) return false;
@@ -395,6 +410,7 @@ export async function searchRestaurantsForUser(
         id: dish.id,
         name: dish.name,
         price: paiseToRupees(dish.pricePaise),
+        rating: dish.rating,
         veg_type: dish.vegType,
         jain_friendly: dish.jainFriendly,
         allergens: dish.allergens,
@@ -415,4 +431,39 @@ export async function searchRestaurantsForUser(
     limit: searchLimit,
     offset: searchOffset,
   };
+}
+
+/** Discover ranks every eligible dish in the user's city, not the first page of restaurants. */
+export async function getSmartBasketCatalogue(db: Database, userId: string, filters: {
+  cuisine?: string; max_price?: number; budget?: number; max_eta_minutes?: number;
+  min_spice_level?: number; max_spice_level?: number; quantity?: number;
+}) {
+  const { profile, address } = await loadUserContext(db, userId);
+  const budgetPaise = filters.budget === undefined ? profile.defaultBudgetPaise
+    : Math.min(rupeesToPaise(filters.budget), profile.defaultBudgetPaise ?? Infinity);
+  const conditions = [eq(restaurants.city, address.city), eq(restaurants.isOpen, true)];
+  if (filters.cuisine) conditions.push(ilike(restaurants.cuisine, filters.cuisine));
+  const rows = await db.select({ dish: dishes, restaurant: restaurants })
+    .from(dishes).innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+    .where(and(...conditions)).orderBy(asc(dishes.id));
+  const candidates = rows.flatMap(({ dish, restaurant }) => {
+    if (!dishEligible(profile, dish)) return [];
+    if (budgetPaise !== null && dish.pricePaise * (filters.quantity ?? 1) > budgetPaise) return [];
+    if (filters.max_price !== undefined && dish.pricePaise > rupeesToPaise(filters.max_price)) return [];
+    if (filters.min_spice_level !== undefined && dish.spiceLevel < filters.min_spice_level) return [];
+    if (filters.max_spice_level !== undefined && dish.spiceLevel > filters.max_spice_level) return [];
+    const eta = dishDeliveryEtaMinutes(dish.prepMinutes,
+      { latitude: restaurant.lat, longitude: restaurant.lng },
+      { latitude: address.latitude, longitude: address.longitude });
+    if (filters.max_eta_minutes !== undefined && eta > filters.max_eta_minutes) return [];
+    return [{
+      dish_id: dish.id, name: dish.name, restaurant_id: restaurant.id, restaurant_name: restaurant.name,
+      cuisine: restaurant.cuisine, price: paiseToRupees(dish.pricePaise), rating: dish.rating,
+      restaurant_rating: restaurant.rating, spice_level: dish.spiceLevel, veg_type: dish.vegType,
+      jain_friendly: dish.jainFriendly, allergens: dish.allergens, delivery_eta_minutes: eta,
+      is_open: true,
+    }];
+  });
+  return { candidates, city: address.city, diet: profile.diet, allergens: profile.allergens,
+    budget: budgetPaise === null ? null : paiseToRupees(budgetPaise) };
 }

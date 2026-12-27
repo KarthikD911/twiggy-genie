@@ -21,15 +21,16 @@ import { callGenieTool, listGenieTools, withGenieMcpClient } from "./mcp-client.
 import { GENIE_SYSTEM_PROMPT } from "./prompt.js";
 import { invalidateApprovals, type ConversationState, type ConversationStatus } from "./state.js";
 import { sanitizeToolPayload, wrapUntrustedToolResult } from "./untrusted.js";
-import { mergeConstraints } from "./constraints.js";
-import { clarifyingQuestion, requestNeedsClarification } from "./clarification.js";
-import { isUsualRequest, parseQuantity } from "./language.js";
+import { isAlternativeRequest, isMoreOptionsRequest, isNewFoodRequest, isReadOnlyFoodRequest, mergeConstraints } from "./constraints.js";
+import { clarifyingQuestion, hasNutritionTarget, isBroadComfortRequest, isBroadHealthRequest, mentionsNutrition, requestNeedsClarification } from "./clarification.js";
+import { isUsualRequest, parseQuantity, parseBudgetRupees, parseRequestBudgetRaise, parseRequestDietChange, isRequestBudgetReset, parseLiftedAllergens } from "./language.js";
 import {
   formatPreferenceMemoryMessage,
   getPreferenceMemory,
 } from "../commerce/preference-memory.js";
+import { viewCart } from "../commerce/cart.js";
 import { syncCartRequestConstraints } from "../commerce/cart-constraints.js";
-import { getDishOfferForUser } from "../commerce/menu.js";
+import { getDishOfferForUser, getSmartBasketCatalogue } from "../commerce/menu.js";
 import {
   ambiguousDuplicateDish,
   applyCartConstraintArgs,
@@ -39,6 +40,7 @@ import {
   formatGroundedRecommendations,
   isAvailableOrderingChoice,
   mergeRecommendations,
+  rankGenieRecommendations,
   recommendationMeetsConstraints,
   type VerifiedRecommendation,
 } from "./grounding.js";
@@ -46,6 +48,7 @@ import type { LlmUsage } from "./llm.js";
 import { pacedChatTimeoutMs } from "./rate-limit.js";
 
 export type GenieEvent =
+  | { type: "conversation"; conversation_id: string }
   | { type: "status"; status: ConversationStatus }
   | { type: "token"; text: string }
   | {
@@ -67,6 +70,7 @@ export type GenieEvent =
       status: ConversationStatus;
       message: string;
       usage?: LlmUsage;
+      recommendations: VerifiedRecommendation[];
     };
 
 type Emit = (event: GenieEvent) => void;
@@ -118,24 +122,32 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function dishRecommendation(
   dish: Record<string, unknown>,
-  restaurant: { id: string; name: string; rating: number; is_open: boolean },
+  restaurant: { id: string; name: string; rating: number; is_open: boolean; cuisine?: string },
   source: string,
 ): VerifiedRecommendation | null {
   const dishId = String(dish.id ?? dish.dish_id ?? "");
   const name = String(dish.name ?? "");
-  if (!dishId || !name || !restaurant.is_open) return null;
+  // Never turn absent/malformed tool facts into ₹0, zero-minute, or
+  // "no allergens" recommendations. Recover from the trusted catalogue instead.
+  if (!dishId || !name || !restaurant.id || !restaurant.name || !restaurant.is_open ||
+      typeof dish.price !== "number" || !Number.isFinite(dish.price) || dish.price < 0 ||
+      typeof dish.delivery_eta_minutes !== "number" || !Number.isFinite(dish.delivery_eta_minutes) || dish.delivery_eta_minutes <= 0 ||
+      typeof dish.spice_level !== "number" || !Number.isInteger(dish.spice_level) || dish.spice_level < 0 || dish.spice_level > 5 ||
+      !["veg", "egg", "nonveg"].includes(String(dish.veg_type)) ||
+      typeof dish.jain_friendly !== "boolean" || !Array.isArray(dish.allergens) || !dish.allergens.every((item) => typeof item === "string")) return null;
   return {
     dish_id: dishId,
     name,
     restaurant_id: restaurant.id,
     restaurant_name: restaurant.name,
-    price: Number(dish.price ?? 0),
+    cuisine: restaurant.cuisine,
+    price: dish.price,
     rating: Number(dish.rating ?? restaurant.rating ?? 0),
-    spice_level: Number(dish.spice_level ?? 0),
+    spice_level: dish.spice_level,
     veg_type: String(dish.veg_type ?? ""),
     jain_friendly: Boolean(dish.jain_friendly),
     allergens: Array.isArray(dish.allergens) ? dish.allergens.map(String) : [],
-    delivery_eta_minutes: Number(dish.delivery_eta_minutes ?? 0),
+    delivery_eta_minutes: dish.delivery_eta_minutes,
     is_open: true,
     explanation: `Returned by this Genie turn via ${source}. Price, diet, allergens, and simulated ETA come from catalogue tools.`,
   };
@@ -160,11 +172,12 @@ function recommendationsFromTool(name: string, data: unknown): VerifiedRecommend
           name: String(restaurant.name ?? ""),
           rating: Number(restaurant.rating ?? 0),
           is_open: restaurant.is_open === true,
+          cuisine: String(restaurant.cuisine ?? ""),
         },
         "get_menu",
       );
       if (card) cards.push(card);
-      if (cards.length >= 6) break;
+
     }
   }
 
@@ -184,11 +197,12 @@ function recommendationsFromTool(name: string, data: unknown): VerifiedRecommend
             name: String(restaurant.name ?? ""),
             rating: Number(restaurant.rating ?? 0),
             is_open: restaurant.is_open === true,
+          cuisine: String(restaurant.cuisine ?? ""),
           },
           "search_restaurants",
         );
         if (card) cards.push(card);
-        if (cards.length >= 6) return cards;
+
       }
     }
   }
@@ -217,6 +231,7 @@ async function executeAllowedTool(
     userId: string;
     recommendations: VerifiedRecommendation[];
     sawCatalogueSearch: boolean;
+    readOnlySearch?: boolean;
   },
 ) {
   if (name === "place_order") {
@@ -236,6 +251,10 @@ async function executeAllowedTool(
     };
   }
 
+  if (context.readOnlySearch && !["search_restaurants", "get_menu", "view_cart"].includes(name)) {
+    emit({ type: "tool", name, status: "failed", summary: "This request is for recommendations, not a cart change.", error: "RECOMMENDATION_ONLY" });
+    return { state, result: wrapUntrustedToolResult(name, { ok: false, error: "RECOMMENDATION_ONLY", message: "Find eligible dishes without modifying the cart." }) };
+  }
   const constrainedArgs = applyCartConstraintArgs(name, applyConstraintArgs(name, args, state.constraints), state.constraints);
 
   if (name === "add_to_cart") {
@@ -261,11 +280,11 @@ async function executeAllowedTool(
       });
       return {
         state,
-        result: {
+        result: wrapUntrustedToolResult(name, {
           ok: false,
           error: "CONSTRAINT_UNMET",
           message: failure,
-        },
+        }),
       };
     }
   }
@@ -277,7 +296,13 @@ async function executeAllowedTool(
     summary: `${name} started`,
     input_summary: summarizeUnknown(constrainedArgs),
   });
-  const called = await callGenieTool(client, name, constrainedArgs);
+  let called;
+  try { called = await callGenieTool(client, name, constrainedArgs); }
+  catch (error) {
+    emit({ type: "tool", name, status: "failed", summary: "Tool connection failed", error: "MCP_CLIENT_ERROR" });
+    if (error instanceof AppError) throw error;
+    throw new AppError(502, "MCP_CLIENT_ERROR", "Genie could not complete the authenticated tool call.");
+  }
   emit({
     type: "tool",
     name,
@@ -310,7 +335,7 @@ async function executeAllowedTool(
         (left, right) => right.spice_level - left.spice_level || left.dish_id.localeCompare(right.dish_id),
       );
     }
-    emit({ type: "recommendations", source: "genie_tools", recommendations: context.recommendations });
+    // Publish only final, filtered recommendations after the turn completes.
   }
 
   if (name === "preview_order" && !called.isError) {
@@ -355,18 +380,26 @@ async function placeApprovedOrder(
 
   emit({ type: "tool", name: "place_order", status: "started", summary: "place_order started" });
   const placed = await callGenieTool(client, "place_order", { confirmation_id: pending.confirmationId });
+  const order = placed.structured.data as { order_id?: string; status?: string; total?: number } | undefined;
+  const verifiedResult = Boolean(order?.order_id && typeof order.order_id === "string" && typeof order.status === "string"
+    && typeof order.total === "number" && Number.isFinite(order.total));
   emit({
     type: "tool",
     name: "place_order",
-    status: placed.isError ? "failed" : "succeeded",
+    status: placed.isError || !verifiedResult ? "failed" : "succeeded",
     duration_ms: placed.durationMs,
-    summary: summarizeTool("place_order", placed.structured),
+    summary: !placed.isError && !verifiedResult ? "Order result could not be verified" : summarizeTool("place_order", placed.structured),
   });
 
   if (placed.structured.error === "HIGH_VALUE_RECONFIRMATION_REQUIRED") {
     const details = placed.structured.details ?? {};
+    if (typeof details.confirmation_id !== "string" || !details.confirmation_id ||
+        typeof details.expires_at !== "string" || !Number.isFinite(Date.parse(details.expires_at))) {
+      throw new AppError(502, "INVALID_CONFIRMATION_RESPONSE", "The second confirmation could not be verified.");
+    }
     const nextPreview: Record<string, unknown> = {
       ...pending.preview,
+      expires_at: details.expires_at ?? pending.expiresAt,
       total: details.total ?? pending.total,
       requires_additional_confirmation: true,
       high_value_warning: `This order is ₹${String(details.total ?? pending.total)}, which is above ₹2,000. Please confirm again to place it.`,
@@ -395,13 +428,15 @@ async function placeApprovedOrder(
 
   if (placed.isError) {
     return {
-      status: "AWAITING_CONFIRMATION" as const,
-      state: invalidateApprovals(state),
-      message: placed.structured.message ?? "The order could not be placed.",
+      status: "CART_READY" as const,
+      state: { ...invalidateApprovals(state), requiresFreshPreview: true },
+      message: `${placed.structured.message ?? "The order could not be placed."} Review your cart and request a fresh preview before confirming again.`,
     };
   }
 
-  const order = placed.structured.data as { order_id?: string; status?: string; total?: number };
+  if (!verifiedResult || !order) {
+    throw new AppError(502, "INVALID_ORDER_RESPONSE", "The order result could not be verified.");
+  }
   return {
     status: "ORDER_PLACED" as const,
     state: {
@@ -423,10 +458,24 @@ export async function runGenieTurn(input: {
   emit: Emit;
 }) {
   const conversation = await getOrCreateConversation(input.db, input.userId, input.conversationId);
+  input.emit({ type: "conversation", conversation_id: conversation.id });
   let state = readState(conversation.state);
   let status = (conversation.status as ConversationStatus) || "UNDERSTANDING";
   const wasAwaitingApproval =
     status === "AWAITING_CONFIRMATION" || status === "AWAITING_HIGH_VALUE_CONFIRMATION";
+  const readOnlyFoodRequest = !input.approve && isReadOnlyFoodRequest(input.message);
+  const moreOptions = readOnlyFoodRequest && isMoreOptionsRequest(input.message);
+  const otherDishes = readOnlyFoodRequest && isAlternativeRequest(input.message);
+  const explicitRestaurant = /\b(?:restaurant|menu|from|at)\s+(?!my active filters|this budget|least|most)/i.test(input.message);
+  const newFoodRequest = isNewFoodRequest(input.message);
+  if (newFoodRequest || otherDishes) state = { ...state, shownRecommendationIds: [] };
+  if (readOnlyFoodRequest && (newFoodRequest || explicitRestaurant)) {
+    state = { ...state, restaurantScopedSearch: explicitRestaurant };
+  }
+  if (readOnlyFoodRequest && wasAwaitingApproval) {
+    state = { ...invalidateApprovals(state), requiresFreshPreview: true };
+    status = "CART_READY";
+  }
   const previousConstraints = JSON.stringify(state.constraints);
   state = { ...state, constraints: mergeConstraints(state.constraints, input.message) };
   if (JSON.stringify(state.constraints) !== previousConstraints) {
@@ -439,23 +488,31 @@ export async function runGenieTurn(input: {
     input.db,
     input.userId,
     conversation.id,
-    state.constraints,
+    mergeConstraints({}, input.message),
     input.message,
   );
+  // The cart is authoritative for hard restrictions. Old conversation snapshots
+  // must not reapply a restriction that was explicitly changed or cleared.
+  const profile = await getProfile(input.db, input.userId);
+  const requestBudget = synced.requestBudgetPaise === null ? undefined : synced.requestBudgetPaise / 100;
+  const effectiveBudget = profile.budget === null ? requestBudget : Math.min(profile.budget, requestBudget ?? profile.budget);
   state = {
     ...state,
     constraints: {
       ...state.constraints,
-      ...(synced.requestBudgetPaise === null
-        ? {}
-        : { maxBudgetRupees: synced.requestBudgetPaise / 100 }),
-      excludeAllergens: synced.requestExcludeAllergens,
-      ...(synced.requestDiet === "veg" ? { dietHint: "veg" as const } : {}),
+      maxBudgetRupees: effectiveBudget,
+      excludeAllergens: [...new Set([...profile.allergens, ...synced.requestExcludeAllergens])],
+      dietHint: synced.requestDiet === "jain" || profile.diet === "jain" ? "jain"
+        : synced.requestDiet === "veg" || profile.diet === "veg" ? "veg"
+        : synced.requestDiet === "eggetarian" || profile.diet === "eggetarian" ? "eggetarian" : undefined,
     },
   };
+  if (JSON.stringify(state.constraints) !== previousConstraints) {
+    state = invalidateApprovals(state);
+    if (wasAwaitingApproval) status = "CART_READY";
+  }
   await appendMessage(input.db, conversation.id, "user", input.message);
 
-  const profile = await getProfile(input.db, input.userId);
   const approval = classifyApproval(input.message, Boolean(input.approve));
 
   const finish = async (
@@ -463,20 +520,75 @@ export async function runGenieTurn(input: {
     nextState: ConversationState,
     message: string,
     usage?: LlmUsage,
+    recommendations: VerifiedRecommendation[] = [],
   ) => {
+    if (recommendations.length) {
+      nextState = { ...nextState, shownRecommendationIds: [...new Set([
+        ...(moreOptions ? nextState.shownRecommendationIds ?? [] : []),
+        ...recommendations.map((card) => card.dish_id),
+      ])].slice(-120) };
+    }
     await saveConversationState(input.db, conversation.id, nextStatus, nextState);
-    await appendMessage(input.db, conversation.id, "assistant", message);
+    await appendMessage(input.db, conversation.id, "assistant", message, { recommendations });
+    if (recommendations.length) input.emit({ type: "recommendations", source: "genie_tools", recommendations });
     input.emit({
       type: "done",
       conversation_id: conversation.id,
       status: nextStatus,
       message,
+      recommendations,
       ...(usage ? { usage } : {}),
     });
     return { conversationId: conversation.id, status: nextStatus, message, state: nextState };
   };
 
-  if (wasAwaitingApproval && approval.kind === "modify") {
+  const parsedQuantity = parseQuantity(input.message);
+  if (parsedQuantity !== undefined && (!Number.isInteger(parsedQuantity) || parsedQuantity < 1 || parsedQuantity > 20)) {
+    const constraints = { ...state.constraints };
+    delete constraints.quantity;
+    return finish("NEEDS_CLARIFICATION", { ...invalidateApprovals(state), constraints, requiresFreshPreview: true },
+      "Please choose a quantity between 1 and 20 for a dish. I haven't changed any cart items.");
+  }
+
+  if (parseRequestDietChange(input.message) !== undefined || isRequestBudgetReset(input.message) || parseLiftedAllergens(input.message).length > 0) {
+    const cart = await viewCart(input.db, input.userId);
+    state = { ...invalidateApprovals(state), requiresFreshPreview: true };
+    const diet = cart.request_diet ? `Active request diet: ${cart.request_diet}.` : "Using your saved diet.";
+    const budget = cart.request_budget == null ? "Using your saved budget." : `Active request budget: ₹${cart.request_budget}.`;
+    const requestAllergens = (cart.request_exclude_allergens ?? []).map((item) => item.replaceAll("_", " "));
+    const savedAllergens = profile.allergens.map((item) => item.replaceAll("_", " "));
+    const allergenSummary = `Request exclusions: ${requestAllergens.join(", ") || "none"}. Saved exclusions: ${savedAllergens.join(", ") || "none"}.`;
+    const lifted = parseLiftedAllergens(input.message).length > 0;
+    return finish("CART_READY", state, lifted
+      ? `Request allergen exclusions updated. ${allergenSummary} Your saved diet, budget and profile exclusions still apply. Your cart items are unchanged; review a fresh preview before ordering.`
+      : `Request filters updated. ${diet} Effective diet: ${cart.effective_diet ?? profile.diet}. ${budget} Effective checkout limit: ${cart.effective_budget == null ? "no cap" : `₹${cart.effective_budget}`}. ${allergenSummary} Your saved profile has not changed. Your cart items are unchanged; review a fresh preview before ordering.`);
+  }
+
+  if (parseRequestBudgetRaise(input.message) !== undefined) {
+    const cart = await viewCart(input.db, input.userId);
+    state = { ...invalidateApprovals(state), requiresFreshPreview: true };
+    const request = cart.request_budget;
+    const effective = cart.effective_budget;
+    const cap = cart.budget !== null && request !== null && request > cart.budget
+      ? " Your saved profile budget still caps checkout. To raise that limit, use the Profile budget approval flow."
+      : "";
+    const cartNote = cart.items.length
+      ? ` Your cart is ₹${cart.total}. ${cart.budget_ok ? "It is within the budget; preview it again before confirming." : "It is over the effective limit; edit the cart before previewing."}`
+      : " Your cart is empty. What would you like to eat?";
+    return finish("CART_READY", state,
+      `Request budget updated to ₹${request}. Your effective checkout limit is ₹${effective}.${cap}${cartNote}`);
+  }
+
+  if (/^(?:please\s+)?(?:raise|increase|change|set)\s+(?:the\s+|my\s+)?(?:request\s+)?budget[.!?]?$/i.test(input.message.trim())) {
+    return finish(status, state, "What new request budget would you like? For example, say ‘Increase my budget to ₹500.’ Your saved profile budget still applies.");
+  }
+
+  if (status === "ORDER_PLACED" && approval.kind === "approve" && state.lastOrderId) {
+    return finish("ORDER_PLACED", state,
+      `Your previous simulated order ${state.lastOrderId} has already been placed. I have not placed another order. Request a new preview for a new order.`);
+  }
+
+  if (wasAwaitingApproval && !readOnlyFoodRequest && approval.kind === "modify") {
     state = { ...invalidateApprovals(state), requiresFreshPreview: true };
     status = "CART_READY";
     input.emit({ type: "status", status });
@@ -590,35 +702,36 @@ export async function runGenieTurn(input: {
         );
       });
     }
-  } else if (wasAwaitingApproval && approval.kind === "reject") {
-    state = invalidateApprovals(state);
-    return finish("CART_READY", state, "Okay, I will not place that order.");
+  } else if (wasAwaitingApproval && !readOnlyFoodRequest && approval.kind === "reject") {
+    state = { ...invalidateApprovals(state), requiresFreshPreview: true };
+    return finish("CART_READY", state, "Okay, I will not place that order. Request a fresh preview if you decide to order later.");
   } else if (approval.kind === "approve" && state.requiresFreshPreview && !state.pendingPreview) {
     return finish("CART_READY", state, formatFreshPreviewRequired());
-  } else if (status === "AWAITING_CONFIRMATION" && approval.kind === "approve") {
-    return withGenieMcpClient(input.bearerToken, async (client) => {
-      const cart = await callGenieTool(client, "view_cart", {});
-      const cartData = cart.structured.data as { version?: number } | undefined;
-      if (!state.pendingPreview || cartData?.version !== state.pendingPreview.cartVersion) {
-        state = invalidateApprovals(state);
-        return finish(
-          "CART_READY",
-          state,
-          "The cart changed after the preview, so I need a new preview before placing the order.",
-        );
-      }
-      const placed = await placeApprovedOrder(client, { ...state, previewApproved: true }, input.emit);
-      return finish(placed.status, placed.state, placed.message);
-    });
-  } else if (status === "AWAITING_HIGH_VALUE_CONFIRMATION" && approval.kind === "approve") {
-    return withGenieMcpClient(input.bearerToken, async (client) => {
-      const placed = await placeApprovedOrder(
-        client,
-        { ...state, previewApproved: true, highValueApproved: true },
-        input.emit,
-      );
-      return finish(placed.status, placed.state, placed.message);
-    });
+  } else if ((status === "AWAITING_CONFIRMATION" || status === "AWAITING_HIGH_VALUE_CONFIRMATION") && approval.kind === "approve") {
+    let placed: Awaited<ReturnType<typeof placeApprovedOrder>> | undefined;
+    try {
+      placed = await withGenieMcpClient(input.bearerToken, async (client) => {
+        const cart = await callGenieTool(client, "view_cart", {});
+        const cartData = cart.structured.data as { version?: number } | undefined;
+        if (cart.isError || !state.pendingPreview || cartData?.version !== state.pendingPreview.cartVersion) {
+          return {
+            status: "CART_READY" as const,
+            state: { ...invalidateApprovals(state), requiresFreshPreview: true },
+            message: "I could not verify the current cart matches the preview. Review your cart and request a fresh preview before ordering.",
+          };
+        }
+        return placeApprovedOrder(client, {
+          ...state, previewApproved: true, highValueApproved: status === "AWAITING_HIGH_VALUE_CONFIRMATION",
+        }, input.emit);
+      });
+    } catch {
+      // An interrupted placement is not evidence that no order was created.
+      // Never replay the action or leave an old confirmation ready to reuse.
+      input.emit({ type: "error", error: "ORDER_CONFIRMATION_UNCERTAIN", message: "The confirmation connection was interrupted. Check Orders and your cart before trying again." });
+      return finish("CART_READY", { ...invalidateApprovals(state), requiresFreshPreview: true },
+        "I could not verify whether the order was placed. Check Orders and your cart before requesting a fresh preview. I will not retry the order automatically.");
+    }
+    return finish(placed.status, placed.state, placed.message);
   } else if (
     (status === "AWAITING_CONFIRMATION" || status === "AWAITING_HIGH_VALUE_CONFIRMATION") &&
     approval.kind === "unclear" &&
@@ -628,9 +741,9 @@ export async function runGenieTurn(input: {
   }
 
   if (
-    (status === "UNDERSTANDING" || status === "NEEDS_CLARIFICATION") &&
-    approval.kind === "unclear" &&
-    requestNeedsClarification(input.message, state)
+    !input.approve && (hasNutritionTarget(input.message) ||
+      ((status === "UNDERSTANDING" || status === "NEEDS_CLARIFICATION") &&
+       approval.kind === "unclear" && requestNeedsClarification(input.message, state)))
   ) {
     return finish("NEEDS_CLARIFICATION", state, clarifyingQuestion(input.message));
   }
@@ -652,13 +765,92 @@ export async function runGenieTurn(input: {
       is_open: true,
       explanation: item.explanation,
     }));
-    if (recommendations.length > 0) {
-      input.emit({ type: "recommendations", source: "genie_tools", recommendations });
-    }
-    return finish(recommendations.length > 0 ? "RECOMMENDING" : "NEEDS_CLARIFICATION", state, formatPreferenceMemoryMessage(memory));
+    const eligible = recommendations.filter((card) => recommendationMeetsConstraints(card, {
+      maxBudgetRupees: state.constraints.maxBudgetRupees,
+      excludeAllergens: state.constraints.excludeAllergens,
+      dietHint: state.constraints.dietHint,
+    }));
+    const message = recommendations.length && !eligible.length
+      ? "Your previous meals no longer match the active budget or dietary restrictions. I can help find a new option."
+      : formatPreferenceMemoryMessage({ ...memory, suggestions: memory.suggestions.filter((item) => eligible.some((card) => card.dish_id === item.dish_id)) });
+    return finish(eligible.length > 0 ? "RECOMMENDING" : "NEEDS_CLARIFICATION", state, message, undefined, eligible);
   }
 
-  const provider = input.provider ?? createConfiguredLlmProvider();
+  if (readOnlyFoodRequest && /\b(?:no|without|avoid|not|except)\s+(?:onions?|garlic|paneer|tomatoes?|mushrooms?|potatoes?)\b/i.test(input.message)) {
+    return finish("NEEDS_CLARIFICATION", { ...invalidateApprovals(state), requiresFreshPreview: true },
+      "The catalogue lists dietary tags and allergens, but not complete ingredients, so I cannot verify that ingredient exclusion. Would you like to search using your existing diet and listed allergen filters instead?");
+  }
+
+  const requestedBudget = parseBudgetRupees(input.message);
+  if (readOnlyFoodRequest && requestedBudget === undefined &&
+      /(?:\bbudget\b|₹|\b(?:rupees?|rupaye|rs\.?)\b|रुपये|रुपए)/i.test(input.message) &&
+      /(?:\b(?:under|within|below|budget|less than|ke andar)\b|के\s*अंदर)/i.test(input.message)) {
+    // The common "within my active filters/budget" follow-up does not supply a new amount.
+    if (!/\b(?:my|the|your|active|current|saved)\s+(?:request\s+)?budget\b/i.test(input.message)) {
+      return finish("NEEDS_CLARIFICATION", invalidateApprovals(state),
+        "What budget amount in rupees should I use? For example, under ₹300. Your current checkout limit stays active.");
+    }
+  }
+  const activeBudget = state.constraints.maxBudgetRupees;
+  const notes = [
+    mentionsNutrition(input.message)
+      ? "These are menu options, not verified healthy choices: the catalogue does not contain nutritional information."
+      : "",
+    requestedBudget !== undefined && activeBudget !== undefined && requestedBudget > activeBudget
+      ? `Your current effective budget is ₹${activeBudget}, not ₹${requestedBudget}. Edit active filters to change the request limit; your saved budget still applies.`
+      : "",
+  ].filter(Boolean);
+  const contextNote = notes.join(" ");
+
+  // Direct recovery is for explicit, read-only food searches. A request for
+  // a named restaurant or its menu must never silently become a city-wide search.
+  const specificRestaurant = explicitRestaurant || state.restaurantScopedSearch === true;
+  const genericMeal = /^(?:what should i (?:eat|order)|what can i eat|i(?:'m| am) hungry|surprise me)[.!?]*$/i.test(input.message.trim());
+  const knownSearch = readOnlyFoodRequest && !specificRestaurant &&
+    Boolean(genericMeal || moreOptions || otherDishes || state.constraints.query ||
+      state.constraints.cuisine || state.constraints.mealKind || state.constraints.minSpiceLevel !== undefined ||
+      state.constraints.spicePreference !== undefined);
+  const directCatalogue = async (reason: "normal" | "recovery" | "provider") => {
+    const started = Date.now();
+    input.emit({ type: "status", status: "SEARCHING" });
+    input.emit({ type: "tool", name: "catalogue_search", status: "started", summary: "Searching eligible menu dishes" });
+    const c = state.constraints;
+    try {
+      const catalogue = await getSmartBasketCatalogue(input.db, input.userId, {
+        cuisine: c.cuisine, budget: c.maxBudgetRupees, max_eta_minutes: c.maxEtaMinutes,
+        min_spice_level: c.minSpiceLevel, max_spice_level: c.spicePreference, quantity: c.quantity,
+      });
+      const seen = new Set(moreOptions ? state.shownRecommendationIds ?? [] : []);
+      const eligible = catalogue.candidates.map((dish) => ({
+        ...dish, explanation: "Verified catalogue option matching the active ordering filters.",
+      }));
+      const allMatching = rankGenieRecommendations(eligible, c, eligible.length);
+      const recommendations = rankGenieRecommendations(eligible.filter((dish) => !seen.has(dish.dish_id)), c);
+      input.emit({ type: "tool", name: "catalogue_search", status: "succeeded",
+        duration_ms: Date.now() - started, summary: `Found ${recommendations.length} verified menu options` });
+      const note = [reason === "recovery" ? "I checked the eligible catalogue directly to verify the search results." : "", contextNote].filter(Boolean).join(" ");
+      const message = moreOptions && seen.size && allMatching.length && !recommendations.length
+        ? "I’ve already shown the matching dishes under your current search and filters. I can show other eligible dishes if you want to change the dish or cuisine; your budget, diet, allergens, spice and ETA limits remain active."
+        : formatGroundedRecommendations(recommendations, c, reason === "provider", note);
+      return { message, recommendations };
+    } catch {
+      input.emit({ type: "tool", name: "catalogue_search", status: "failed", summary: "Catalogue search unavailable", error: "CATALOGUE_UNAVAILABLE" });
+      input.emit({ type: "error", error: "CATALOGUE_UNAVAILABLE", message: "I couldn’t load the catalogue. Please try again or open Discover." });
+      return null;
+    }
+  };
+  const directFinish = async (reason: "normal" | "recovery" | "provider") => {
+    const result = await directCatalogue(reason);
+    return result
+      ? finish("RECOMMENDING", invalidateApprovals(state), result.message, undefined, result.recommendations)
+      : finish("CART_READY", { ...invalidateApprovals(state), requiresFreshPreview: true },
+          "I couldn’t load the catalogue. Please try again or open Discover. Your cart items have not been changed.");
+  };
+  const broadMealSearch = readOnlyFoodRequest && !specificRestaurant && (moreOptions || otherDishes || genericMeal ||
+    isBroadHealthRequest(input.message) || isBroadComfortRequest(input.message) ||
+    (!state.constraints.query && !state.constraints.cuisine && state.constraints.mealKind === "main"));
+  if (broadMealSearch) return directFinish("normal");
+
   const history = await listConversationMessages(input.db, conversation.id);
   const memory = await getPreferenceMemory(input.db, input.userId);
   const controller = new AbortController();
@@ -669,6 +861,7 @@ export async function runGenieTurn(input: {
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   try {
+    const provider = input.provider ?? createConfiguredLlmProvider();
     return await withGenieMcpClient(input.bearerToken, async (client) => {
       let listed;
       try {
@@ -681,6 +874,7 @@ export async function runGenieTurn(input: {
         });
       }
       const tools = toLlmTools(listed);
+      const searchCalls = new Set<string>();
       timeout = setTimeout(() => controller.abort(), timeoutMs);
       const messages: LlmMessage[] = [
         { role: "system", content: GENIE_SYSTEM_PROMPT },
@@ -715,7 +909,7 @@ export async function runGenieTurn(input: {
               : { enabled: false, data_used: memory.data_used },
           }),
         },
-        ...history
+        ...(isNewFoodRequest(input.message) ? history.slice(-1) : history)
           .filter((row) => row.role === "user" || row.role === "assistant")
           .slice(-12)
           .map((row) => ({ role: row.role as "user" | "assistant", content: row.content })),
@@ -723,25 +917,44 @@ export async function runGenieTurn(input: {
 
       let assistantText = "";
       const usage: LlmUsage = {};
+      let usageComplete = true;
       const toolContext = {
         db: input.db,
         userId: input.userId,
         recommendations: [] as VerifiedRecommendation[],
         sawCatalogueSearch: false,
+        readOnlySearch: readOnlyFoodRequest,
         cartMutationFailure: null as null | {
           error?: string;
           message?: string;
           details?: Record<string, unknown>;
         },
       };
+      let catalogueFallback = false;
       for (let step = 0; step < env.genieMaxToolCalls; step += 1) {
-        const turn = await provider.streamTurn({
+        let turn;
+        try {
+          turn = await provider.streamTurn({
           messages,
           tools,
           signal: controller.signal,
           onToken: (text) => input.emit({ type: "token", text }),
-        });
+          });
+        } catch (error) {
+          usageComplete = false;
+          const providerStatus = error instanceof AppError ? Number(error.details?.provider_status) : NaN;
+          const temporary = controller.signal.aborted ||
+            (error instanceof AppError && error.code === "LLM_PROVIDER_ERROR" &&
+              (error.status === 504 || providerStatus >= 500));
+          if (!readOnlyFoodRequest || !knownSearch || !temporary || providerStatus === 429 ||
+            (error instanceof AppError && error.status === 429) || toolContext.cartMutationFailure) throw error;
+          input.emit({ type: "error", error: "LLM_PROVIDER_ERROR", message: "The model is temporarily unavailable; trying a read-only catalogue search.",
+            details: { ...(Number.isFinite(providerStatus) ? { provider_status: providerStatus } : {}), fallback: "catalogue" } });
+          catalogueFallback = true;
+          break;
+        }
         assistantText += turn.text;
+        if (![turn.usage?.prompt_tokens, turn.usage?.completion_tokens, turn.usage?.total_tokens].every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0)) usageComplete = false;
         if (turn.usage?.prompt_tokens !== undefined) {
           usage.prompt_tokens = (usage.prompt_tokens ?? 0) + turn.usage.prompt_tokens;
         }
@@ -760,10 +973,19 @@ export async function runGenieTurn(input: {
           tool_calls: turn.toolCalls,
         });
         for (const call of turn.toolCalls) {
+          // Avoid repeating identical read-only tool calls; never replay writes.
+          const args = parseArgs(call.arguments);
+          const signature = JSON.stringify([call.name, Object.entries(args).sort(([a], [b]) => a.localeCompare(b))]);
+          if (readOnlyFoodRequest && searchCalls.has(signature)) {
+            messages.push({ role: "tool", name: call.name, tool_call_id: call.id,
+              content: JSON.stringify({ ok: false, error: "REPEATED_SEARCH", message: "This search already ran. Use the verified results." }) });
+            continue;
+          }
+          if (readOnlyFoodRequest) searchCalls.add(signature);
           const executed = await executeAllowedTool(
             client,
             call.name,
-            parseArgs(call.arguments),
+            args,
             state,
             input.emit,
             toolContext,
@@ -772,7 +994,7 @@ export async function runGenieTurn(input: {
           const wrapped = executed.result as { result?: { ok?: boolean; error?: string; message?: string; details?: Record<string, unknown> } };
           if (
             ["add_to_cart", "update_cart", "remove_from_cart", "replace_cart_item"].includes(call.name) &&
-            wrapped.result?.ok === false
+            wrapped.result?.ok === false && wrapped.result.error !== "RECOMMENDATION_ONLY"
           ) {
             toolContext.cartMutationFailure = {
               error: wrapped.result.error,
@@ -790,8 +1012,31 @@ export async function runGenieTurn(input: {
             content: JSON.stringify(executed.result),
           });
         }
+        // Once a read-only turn has verified matching dishes, no extra model
+        // completion is required. The server writes the grounded reply.
+        if (readOnlyFoodRequest && toolContext.recommendations.length && !specificRestaurant) break;
       }
 
+      // New, explicit read-only recommendations can be recovered with the exact
+      // server filters if the model omitted search or supplied over-narrow filters.
+      if (!state.pendingPreview && !toolContext.cartMutationFailure &&
+          toolContext.readOnlySearch && knownSearch &&
+          toolContext.recommendations.length === 0) {
+        await executeAllowedTool(client, "search_restaurants", {
+          city: profile.city, limit: 20,
+        }, state, input.emit, toolContext);
+      }
+      if (knownSearch && toolContext.recommendations.length === 0 && !state.pendingPreview && !toolContext.cartMutationFailure) {
+        const recovered = await directCatalogue(catalogueFallback ? "provider" : "recovery");
+        const reportedUsage = usageComplete && Object.keys(usage).length ? usage : undefined;
+        if (recovered) return finish("RECOMMENDING", invalidateApprovals(state), recovered.message, reportedUsage, recovered.recommendations);
+        return finish("CART_READY", { ...invalidateApprovals(state), requiresFreshPreview: true },
+          "I couldn’t complete the catalogue search. Please try again or open Discover. Your cart items have not been changed.", reportedUsage);
+      }
+      if (readOnlyFoodRequest && !toolContext.sawCatalogueSearch) {
+        throw new AppError(502, "MCP_CLIENT_ERROR", "The catalogue search could not be completed. Please try Discover or check your connection.");
+      }
+      let finalRecommendations: VerifiedRecommendation[] = [];
       if (toolContext.cartMutationFailure) {
         const current = await callGenieTool(client, "view_cart", {});
         state = {
@@ -811,17 +1056,21 @@ export async function runGenieTurn(input: {
         status = "AWAITING_CONFIRMATION";
         assistantText = formatGroundedPreview(state.pendingPreview.preview);
       } else if (toolContext.sawCatalogueSearch) {
-        assistantText = formatGroundedRecommendations(toolContext.recommendations, state.constraints);
+        const seen = new Set(moreOptions ? state.shownRecommendationIds ?? [] : []);
+        finalRecommendations = rankGenieRecommendations(toolContext.recommendations.filter((card) => !seen.has(card.dish_id)), state.constraints);
+        assistantText = moreOptions && seen.size && !finalRecommendations.length && toolContext.recommendations.length
+          ? "I couldn’t find additional verified dishes in this search. Try a new dish or restaurant; your active checkout restrictions stay in place."
+          : formatGroundedRecommendations(finalRecommendations, state.constraints, catalogueFallback, contextNote);
         status = "RECOMMENDING";
       } else if (!assistantText.trim()) {
         assistantText = "I used the verified catalogue tools. Tell me how you would like to continue.";
       }
 
       const reportedUsage =
-        usage.prompt_tokens !== undefined || usage.completion_tokens !== undefined || usage.total_tokens !== undefined
+        usageComplete && Object.keys(usage).length > 0
           ? usage
           : undefined;
-      return finish(status === "UNDERSTANDING" ? "RECOMMENDING" : status, state, assistantText, reportedUsage);
+      return finish(status === "UNDERSTANDING" ? "RECOMMENDING" : status, state, assistantText, reportedUsage, finalRecommendations);
     });
   } catch (error) {
     const aborted = error instanceof Error && (error.name === "AbortError" || error.message === "This operation was aborted");
@@ -839,7 +1088,9 @@ export async function runGenieTurn(input: {
       message: appError.message,
       ...(appError.details ? { details: appError.details } : {}),
     });
-    return finish(status, state, appError.message);
+    if (knownSearch && appError.status !== 429 && Number(appError.details?.provider_status) !== 429 &&
+        ["MCP_CLIENT_ERROR", "INVALID_TOOL_INPUT"].includes(appError.code)) return directFinish("recovery");
+    return finish("CART_READY", { ...invalidateApprovals(state), requiresFreshPreview: true }, appError.message);
   } finally {
     if (timeout) clearTimeout(timeout);
   }

@@ -152,4 +152,8 @@ Preference memory is derived only from the authenticated user’s delivered simu
 
 ## Not built yet
 
-Voice and the full 40-case live evaluation are later work. The scripted provider is for development and automated checks only.
+The full 40-case live evaluation remains later work. The scripted provider is for development and automated checks only.
+
+## Voice input
+
+The web composer uses browser speech recognition where supported (English India or Hindi India). The browser may process audio through its speech service. The app inserts only reviewed final text into the editable draft; Send uses the existing authenticated chat path and all checkout rules remain unchanged. There is no new audio endpoint or automatic voice approval. Browser microphone acceptance testing is pending.

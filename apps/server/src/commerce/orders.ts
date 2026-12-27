@@ -211,6 +211,8 @@ function validateSnapshot(snapshot: CheckoutSnapshot) {
       {
         savedAllergens: snapshot.savedProfile.allergens,
         requestAllergens: snapshot.requestConstraints.requestExcludeAllergens,
+        savedDiet: snapshot.savedProfile.diet,
+        requestDiet: snapshot.requestConstraints.requestDiet,
       },
     );
     if (!eligibility.allowed) {

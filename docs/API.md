@@ -82,7 +82,7 @@ Cancellation is allowed only while status is `PLACED` or `ACCEPTED`.
 ## Genie and Smart Basket
 
 - `GET /api/genie/status`
-- `POST /api/smart-basket`
+- `POST /api/smart-basket`: food queries match dish names (including common spelling aliases and explicit food families), not restaurant names. Full restaurant names/IDs or `restaurant: <name>` explicitly browse eligible restaurant menus. Exact cuisine labels are supported. No-match alternatives remain separate from recommendations; Discover only displays them after an explicit browse action.
 - `GET /api/conversations`
 - `GET /api/conversations/:id`
 - `POST /api/chat` with `{ "message": "Find a vegetarian dosa", "conversation_id": "optional" }`
@@ -127,3 +127,24 @@ See [MCP.md](MCP.md).
   "details": { "allergens": ["peanut"] }
 }
 ```
+
+### Chat turn presentation and request changes
+
+The SSE `done` event includes `recommendations` (an empty array for non-recommendation turns). This is the finalized, filtered catalogue snapshot, not intermediate model prose. The same array is persisted in message metadata and returned in `GET /api/conversations/:id` for that assistant message. Older messages may omit the field. The conversation list includes a `title` derived from the first user message. All conversation access remains authenticated and owner-scoped.
+
+A direct command such as `Increase my budget to ₹500.` updates the temporary request budget; it does not raise the saved profile budget. The server acknowledges the effective limit and current cart total. The existing saved-budget approval flow and checkout revalidation still apply. A fresh search resets search-specific filters, not persistent cart safety constraints.
+
+### Customer-managed request filters
+
+`PATCH /api/cart/request-constraints` requires a bearer token and the current cart
+`version`. It accepts optional `diet` (canonical diet or null to use the saved
+diet), `budget` (rupees or null to use the saved budget), and
+`exclude_allergens` (canonical allergen array, replacing only temporary exclusions).
+At least one setting must be supplied. Omitted settings are unchanged. Stale
+versions return 409. The endpoint is not an MCP tool. Changes invalidate pending
+checkout confirmations and leave cart contents intact; saved profile constraints
+always remain applicable. `effective_diet` in the cart response reflects the
+stricter saved/request diet. Chat supports explicit commands such as
+"Reset the active diet", "Change my request diet to vegetarian", and
+"Use my saved budget". The Profile page edits saved preferences separately;
+saved budget increases require the existing two-step approval.

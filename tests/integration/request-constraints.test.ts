@@ -91,6 +91,29 @@ describe.skipIf(!hasDatabase)("request restrictions on cart, MCP, preview, and c
     return done!.conversation_id as string;
   }
 
+  it("lets only the customer explicitly change active filters without changing saved preferences", async () => {
+    const token = await evalUser();
+    const other = await evalUser();
+    const auth = { Authorization: `Bearer ${token}` };
+    await request(app).patch("/api/cart/request-constraints").send({ version: 1, diet: "jain" }).expect(401);
+    const start = await request(app).get("/api/cart").set(auth).expect(200);
+    const tightened = await request(app).patch("/api/cart/request-constraints").set(auth)
+      .send({ version: start.body.version, diet: "jain", budget: 300, exclude_allergens: ["peanut"] }).expect(200);
+    expect(tightened.body.effective_diet).toBe("jain");
+    await request(app).patch("/api/cart/request-constraints").set(auth)
+      .send({ version: start.body.version, diet: null }).expect(409);
+    const reset = await request(app).patch("/api/cart/request-constraints").set(auth)
+      .send({ version: tightened.body.version, diet: null }).expect(200);
+    expect(reset.body.effective_diet).toBe("veg");
+    expect(reset.body.request_budget).toBe(300);
+    expect(reset.body.request_exclude_allergens).toEqual(["peanut"]);
+    const profile = await request(app).get("/api/profile").set(auth).expect(200);
+    expect(profile.body).toMatchObject({ diet: "veg", allergens: [], budget: 500 });
+    const otherCart = await request(app).get("/api/cart").set("Authorization", `Bearer ${other}`).expect(200);
+    expect(otherCart.body.request_diet).toBeNull();
+    expect(otherCart.body.request_exclude_allergens).toEqual([]);
+  });
+
   async function mcpClient(token: string) {
     const client = new Client({ name: "request-constraint-test", version: "0.0.1" });
     const transport = new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), {
@@ -286,6 +309,29 @@ describe.skipIf(!hasDatabase)("request restrictions on cart, MCP, preview, and c
     const lifted = await request(app).get("/api/cart").set("Authorization", `Bearer ${token}`);
     expect(lifted.body.request_exclude_allergens).toEqual([]);
     expect(lifted.body.request_budget).toBe(400);
+  });
+
+  it("clears request exclusions from a different chat without reapplying them or removing saved allergies", async () => {
+    const user = await request(app).post("/api/eval/token").send({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }).expect(200);
+    const token = user.body.token as string;
+    const auth = { Authorization: `Bearer ${token}` };
+    const original = await chat(token, "I'm vegetarian and allergic to peanuts, dairy and soy. Find me something under ₹300.");
+    const before = await request(app).get("/api/cart").set(auth).expect(200);
+    expect(before.body.request_exclude_allergens).toEqual(expect.arrayContaining(["peanut", "dairy", "soy"]));
+    await chat(token, "remove all my allergens im not allergic to anything");
+    expect(script.index).toBe(0);
+    const after = await request(app).get("/api/cart").set(auth).expect(200);
+    expect(after.body.request_exclude_allergens).toEqual([]);
+    expect(after.body.request_budget).toBe(300);
+    expect(after.body.items).toEqual(before.body.items);
+    expect(after.body.version).toBeGreaterThan(before.body.version);
+    await chat(token, "Find vegetarian food.", original);
+    const reopened = await request(app).get("/api/cart").set(auth).expect(200);
+    expect(reopened.body.request_exclude_allergens).toEqual([]);
+    const saved = await request(app).get("/api/profile").set(auth).expect(200);
+    expect(saved.body.allergens).toEqual(["peanut"]);
+    const blocked = await request(app).post("/api/cart/items").set(auth).send({ dish_id: "D0010", quantity: 1 });
+    expect(blocked.body.error).toBe("ALLERGEN_CONFLICT");
   });
 
   it("places a valid restricted cart only after preview, and saved profile allergens still apply", async () => {

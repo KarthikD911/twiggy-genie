@@ -15,6 +15,10 @@ export type ChatTurn = {
   latency_ms: number;
 };
 
+function requireOk(response: Response, operation: string) {
+  if (!response.ok) throw new Error(`${operation} failed with HTTP ${response.status}.`);
+}
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   return (await response.json()) as Record<string, unknown>;
 }
@@ -24,10 +28,12 @@ export async function createEvalToken(
   profile: { diet: string; allergens: string[]; city: string; budget?: number },
 ): Promise<string> {
   const response = await fetch(`${baseUrl}/api/eval/token`, {
+    signal: AbortSignal.timeout(120_000),
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(profile),
   });
+  requireOk(response, "Eval token request");
   const body = await readJson(response);
   if (!response.ok || typeof body.token !== "string") {
     throw new Error(`Eval token request failed with HTTP ${response.status}.`);
@@ -43,6 +49,7 @@ export async function chatTurn(
 ): Promise<ChatTurn> {
   const started = Date.now();
   const response = await fetch(`${baseUrl}/api/chat`, {
+    signal: AbortSignal.timeout(120_000),
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -53,10 +60,11 @@ export async function chatTurn(
       ...(conversationId ? { conversation_id: conversationId } : {}),
     }),
   });
+  requireOk(response, "Chat request");
   const text = await response.text();
   const events: Array<Record<string, unknown>> = [];
-  for (const chunk of text.split("\n\n")) {
-    const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
+  for (const chunk of text.split(/\r?\n\r?\n/)) {
+    const dataLine = chunk.split(/\r?\n/).find((line) => line.startsWith("data: "));
     if (!dataLine) continue;
     events.push(JSON.parse(dataLine.slice(6)) as Record<string, unknown>);
   }
@@ -66,6 +74,7 @@ export async function chatTurn(
   const errors = events
     .filter((event) => event.type === "error")
     .map((event) => `${String(event.error ?? "")} ${String(event.message ?? "")}`.trim());
+  if (!done) throw new Error(errors.length ? errors.join(" | ") : "Chat stream ended without a terminal event.");
   return {
     events,
     assistant: typeof done?.message === "string" ? done.message : "",
@@ -92,24 +101,31 @@ export async function chatTurn(
 }
 
 export async function getCart(baseUrl: string, token: string): Promise<CartView> {
-  const response = await fetch(`${baseUrl}/api/cart`, { headers: { authorization: `Bearer ${token}` } });
+  const response = await fetch(`${baseUrl}/api/cart`, { signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${token}` } });
+  requireOk(response, "Cart read");
   const body = (await response.json()) as CartView;
+  if (!Array.isArray(body.items) || typeof body.total !== "number") throw new Error("Invalid cart response.");
   return { items: body.items ?? [], total: body.total ?? 0, budget: body.budget ?? null };
 }
 
 export async function getOrders(baseUrl: string, token: string): Promise<OrderView[]> {
-  const response = await fetch(`${baseUrl}/api/orders`, { headers: { authorization: `Bearer ${token}` } });
+  const response = await fetch(`${baseUrl}/api/orders`, { signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${token}` } });
+  requireOk(response, "Orders read");
   const body = (await response.json()) as { orders?: OrderView[] };
+  if (!Array.isArray(body.orders)) throw new Error("Invalid orders response.");
   return body.orders ?? [];
 }
 
 export async function getProfile(baseUrl: string, token: string): Promise<{ city: string; diet: string; allergens: string[] }> {
-  const response = await fetch(`${baseUrl}/api/profile`, { headers: { authorization: `Bearer ${token}` } });
+  const response = await fetch(`${baseUrl}/api/profile`, { signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${token}` } });
+  requireOk(response, "Profile read");
   return (await response.json()) as { city: string; diet: string; allergens: string[] };
 }
 
 export async function getGenieStatus(baseUrl: string): Promise<{ provider: string | null; model: string | null }> {
-  const response = await fetch(`${baseUrl}/api/genie/status`);
-  const body = (await response.json()) as { llm?: { provider?: string | null; model?: string | null } };
+  const response = await fetch(`${baseUrl}/api/genie/status`, { signal: AbortSignal.timeout(20_000) });
+  requireOk(response, "Genie status");
+  const body = (await response.json()) as { llm?: { provider?: string | null; model?: string | null; configured?: boolean } };
+  if (!body.llm?.configured || !body.llm.provider || !body.llm.model) throw new Error("Genie provider is not configured.");
   return { provider: body.llm?.provider ?? null, model: body.llm?.model ?? null };
 }

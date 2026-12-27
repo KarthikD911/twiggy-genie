@@ -102,6 +102,8 @@ export type Cart = {
   request_budget?: number | null;
   effective_budget?: number | null;
   request_exclude_allergens?: string[];
+  request_diet?: string | null;
+  effective_diet?: string;
   budget_ok: boolean;
   delivery_eta_minutes: number | null;
 };
@@ -119,6 +121,7 @@ export type SafetyReceipt = {
 };
 
 export type Preview = {
+  cart_version?: number;
   confirmation_id?: string;
   expires_at?: string;
   total: number;
@@ -160,12 +163,16 @@ export type ToolTrace = {
 export type ChatMessage = {
   role: "user" | "assistant";
   content: string;
+  recommendations?: Recommendation[];
+  // UI-only evidence from the current browser session, not a server contract.
+  trace?: ToolTrace[];
 };
 
 export type ConversationSummary = {
   id: string;
   status: string;
   updatedAt: string;
+  title?: string | null;
 };
 
 export type OrderView = {
@@ -174,7 +181,8 @@ export type OrderView = {
   simulated: boolean;
   simulation_note: string;
   restaurant: { id: string; name: string };
-  items: Array<{ name: string; quantity: number; line_total: number }>;
+  items: Array<{ dish_id?: string; name: string; quantity: number; line_total: number }>;
+  created_at?: string;
   total: number;
   delivery_eta_minutes: number;
   history: Array<{ status: string; at: string }>;

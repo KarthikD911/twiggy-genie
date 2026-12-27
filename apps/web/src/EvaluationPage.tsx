@@ -76,13 +76,14 @@ export function EvaluationPage() {
         </div>
         <div className="rounded-2xl border border-[#eadfce] bg-white p-4">
           <dt className="text-sm text-[#5c5c58]">Token usage and cost</dt>
-          <dd className="text-2xl font-semibold">Unavailable</dd>
+          <dd className="text-lg font-semibold">{summary.token_usage ?? "Unavailable"}</dd>
+          <dd className="text-sm">{summary.estimated_cost ?? "Unavailable"}</dd>
         </div>
       </dl>
 
       <section aria-labelledby="intent5-heading" className="rounded-2xl border border-[#eadfce] bg-white p-4">
         <h2 id="intent5-heading" className="text-xl font-semibold">
-          Intent 5 strict failure
+          Intent 5 strict outcome
         </h2>
         <p className="mt-2">Strict outcome: {summary.intent_5?.strict_outcome}</p>
         <p className="mt-1">{summary.intent_5?.fail_reason}</p>
@@ -129,7 +130,7 @@ export function EvaluationPage() {
         </h2>
         <div className="mt-3 overflow-x-auto rounded-2xl border border-[#eadfce] bg-white">
           <table className="min-w-full text-left text-sm">
-            <caption className="sr-only">Strict outcomes for sample intents 1 to 25</caption>
+            <caption className="sr-only">Strict outcomes for completed sample intents</caption>
             <thead className="border-b border-[#eadfce] bg-[#FFF9F2]">
               <tr>
                 <th scope="col" className="px-3 py-2">
@@ -164,7 +165,7 @@ export function EvaluationPage() {
 
       <section aria-labelledby="later-heading">
         <h2 id="later-heading" className="text-xl font-semibold">
-          Later checks, separate from the 25-case evaluation
+          Historical public checks (separate from the evaluation score)
         </h2>
         <div className="mt-3 grid gap-3">
           {(summary.later_checks ?? []).map((check) => (

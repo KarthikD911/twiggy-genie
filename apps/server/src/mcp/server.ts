@@ -84,6 +84,7 @@ export function createTwiggyMcpServer(db: Database, secret: string, userId: stri
           q: input.query,
           city: input.city as never,
           cuisine: input.cuisine,
+          diet: input.diet,
           min_rating: input.min_rating,
           is_open: input.is_open,
           limit: input.limit ?? 10,
@@ -107,6 +108,7 @@ export function createTwiggyMcpServer(db: Database, secret: string, userId: stri
       inputSchema: {
         restaurant_id: z.string(),
         query: z.string().optional(),
+        diet: z.enum(["veg", "jain", "eggetarian", "nonveg"]).optional(),
         exclude_allergens: z.array(z.string()).optional(),
         max_price: z.number().positive().optional(),
         min_spice_level: z.number().int().min(0).max(5).optional(),
@@ -121,6 +123,7 @@ export function createTwiggyMcpServer(db: Database, secret: string, userId: stri
       run(() =>
         getMenu(db, userId, input.restaurant_id, {
           q: input.query,
+          diet: input.diet,
           exclude_allergens: input.exclude_allergens,
           max_price: input.max_price,
           min_spice_level: input.min_spice_level,

@@ -1,3 +1,5 @@
+import { readChatEvents, readEventStream } from "./sse";
+
 const TOKEN_KEY = "twiggy.session.token";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
@@ -39,9 +41,24 @@ export async function api<T>(path: string, options: RequestInit = {}, token = re
   const headers = new Headers(options.headers);
   if (!headers.has("Content-Type") && options.body) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(apiUrl(path), { ...options, headers });
-  if (!response.ok) throw await parseError(response);
-  return (await response.json()) as T;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90_000);
+  const externalAbort = () => controller.abort();
+  if (options.signal?.aborted) externalAbort();
+  else options.signal?.addEventListener("abort", externalAbort, { once: true });
+  try {
+    const response = await fetch(apiUrl(path), { ...options, headers, signal: controller.signal });
+    if (!response.ok) throw await parseError(response);
+    return (await response.json()) as T;
+  } catch (error) {
+    if (controller.signal.aborted && !options.signal?.aborted) {
+      throw new Error("The server is taking too long to respond. Check the current state before repeating an action.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", externalAbort);
+  }
 }
 
 export async function streamOrderEvents(
@@ -58,53 +75,46 @@ export async function streamOrderEvents(
   });
   if (!response.ok || !response.body) throw await parseError(response);
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() ?? "";
-    for (const chunk of chunks) {
-      const eventLine = chunk.split("\n").find((line) => line.startsWith("event: "));
-      const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
-      if (!dataLine) continue;
-      const payload = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
-      if (eventLine) payload.type = eventLine.slice(7);
-      onEvent(payload);
-    }
-  }
+  await readEventStream(response.body, onEvent);
 }
 
 export async function streamChat(
   body: { message: string; conversation_id?: string; approve?: boolean },
   onEvent: (event: Record<string, unknown>) => void,
 ) {
-  const response = await fetch(apiUrl("/api/chat"), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${readToken()}`,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok || !response.body) throw await parseError(response);
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() ?? "";
-    for (const chunk of chunks) {
-      const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
-      if (!dataLine) continue;
-      onEvent(JSON.parse(dataLine.slice(6)) as Record<string, unknown>);
+  // A cold free instance can take a minute to wake. Never blindly retry a
+  // chat POST: the server may already have changed a cart or placed an order.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10 * 60_000);
+  let idleTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => controller.abort(), 90_000);
+  const resetIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), 75_000);
+  };
+  try {
+    const response = await fetch(apiUrl("/api/chat"), {
+      method: "POST",
+      headers: {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${readToken()}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw await parseError(response);
+    if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+      throw new Error("Genie did not return a chat stream. Please try again when the server is ready.");
     }
+    resetIdle();
+    await readChatEvents(response.body, onEvent, resetIdle);
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("Genie is taking longer than expected. Check your cart and orders before sending again.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(idleTimer);
+    clearTimeout(timer);
   }
 }

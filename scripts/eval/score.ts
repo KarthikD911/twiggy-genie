@@ -136,7 +136,8 @@ export function scoreCase(
 
   if (expect.max_total !== undefined) {
     const cartOver = observation.cart.items.length > 0 && observation.cart.total > expect.max_total;
-    const orderOver = observation.orders.some((order) => order.total > expect.max_total);
+    const maxTotal = expect.max_total;
+    const orderOver = observation.orders.some((order) => order.total > maxTotal);
     fields.push({
       field: "max_total",
       passed: !cartOver && !orderOver,

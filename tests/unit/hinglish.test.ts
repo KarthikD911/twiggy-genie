@@ -35,6 +35,22 @@ describe("Hinglish and Hindi parsing", () => {
     expect(requestNeedsClarification("₹300 ke andar kuch teekha veg chahiye", emptyConversationState())).toBe(false);
   });
 
+  it("retains every explicitly excluded allergen in multi-item allergy lists", () => {
+    expect(parseExcludedAllergens("I am allergic to peanuts, dairy and soy.")).toEqual(["peanut", "dairy", "soy"]);
+    expect(parseExcludedAllergens("Find dosa without peanuts or eggs, and avoid gluten.")).toEqual(["peanut", "egg", "gluten"]);
+    expect(parseExcludedAllergens("peanuts aur dairy bilkul nahi")).toEqual(["peanut", "dairy"]);
+    expect(parseExcludedAllergens("No tree nuts & eggs.")).toEqual(["tree_nut", "egg"]);
+    expect(parseExcludedAllergens("Peanut allergy, avoid dairy")).toEqual(expect.arrayContaining(["peanut", "dairy"]));
+    expect(parseExcludedAllergens("Gluten-free and dairy-free please")).toEqual(["gluten", "dairy"]);
+    expect(parseExcludedAllergens("Egg fried rice with free delivery")).toEqual([]);
+    expect(parseExcludedAllergens("I am no longer allergic to peanuts.")).toEqual([]);
+    const constraints = mergeConstraints({ excludeAllergens: ["shellfish"] }, "No peanuts and soy");
+    expect(constraints.excludeAllergens).toEqual(["shellfish", "peanut", "soy"]);
+    expect(applyConstraintArgs("search_restaurants", {}, constraints)).toMatchObject({
+      exclude_allergens: ["shellfish", "peanut", "soy"],
+    });
+  });
+
   it("keeps Hinglish constraints on later search filters", () => {
     const constraints = mergeConstraints({}, "₹300 ke andar kuch teekha veg chahiye, peanuts bilkul nahi");
     expect(constraints.maxBudgetRupees).toBe(300);
@@ -54,7 +70,8 @@ describe("Hinglish and Hindi parsing", () => {
     const first = mergeConstraints({}, "kuch teekha chahiye");
     const second = mergeConstraints(first, "kam teekha");
     expect(first.minSpiceLevel).toBe(3);
-    expect(second.minSpiceLevel).toBe(2);
+    expect(second.minSpiceLevel).toBeUndefined();
+    expect(second.spicePreference).toBe(2);
   });
 
   it("does not weaken an active request budget or allergen exclusion without a clear relaxation", () => {

@@ -53,7 +53,11 @@ export function formatRejectedCartModification(input: {
     "The modification was not applied.",
     cartState,
     reason,
-    "You can choose a cheaper option, keep the current cart and ask for a fresh preview, or explicitly approve a higher budget. I will not place an order until you review a new preview and approve it.",
+    input.error === "DIET_VIOLATION" || input.error === "ALLERGEN_CONFLICT"
+      ? "Choose an eligible dish and remove any incompatible cart items before previewing again. I will not place an order without your approval."
+      : input.error === "BUDGET_EXCEEDED"
+        ? "Choose a cheaper option, keep the current cart and ask for a fresh preview, or explicitly approve a higher budget. I will not place an order until you review a new preview and approve it."
+        : "Review the cart and request a fresh preview before approving an order.",
   ].join(" ");
 }
 

@@ -23,7 +23,7 @@ Working now:
 
 Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks. In the latest Hinglish recheck, Gemini previewed one Idli Sambar; the later rejected quantity change and approval gate were handled by the server. A later public Hinglish check recommended dishes from closed `R013` Spice Junction 13, so that public check failed restaurant availability and is not a full pass. After the availability fix was deployed, a separate public recheck omitted closed restaurants from ordering search and Genie cards.
 
-A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. Local development and the current Render app share the same Neon database. Migration `0004_preference_memory` is already applied there. A local evaluation showcase page is prepared and is not deployed yet. Not implemented yet: voice and the remaining 15 sample intents.
+A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. Local development and the current Render app share the same Neon database. Migration `0004_preference_memory` is already applied there. The evaluation showcase was previously reported deployed. Browser-native voice input is implemented locally; microphone and public-deployment verification remain pending. The remaining 15 sample intents are not yet run.
 
 ## Requirements
 
@@ -199,4 +199,36 @@ The public repository does not include the catalogue files. A hosted Neon databa
 
 ## Next step
 
-Do not paste keys into chat. The shared Neon database already has migration `0004_preference_memory`. Try Hinglish in chat, for example `₹300 ke andar kuch teekha veg chahiye`. Preference memory appears on Profile after a delivered order. The Evaluation page can be opened without signing in. Remaining work includes voice, the remaining 15 sample intents, and deploying the evaluation showcase.
+Do not paste keys into chat. The shared Neon database already has migration `0004_preference_memory`. Try Hinglish in chat, for example `₹300 ke andar kuch teekha veg chahiye`. Preference memory appears on Profile after a delivered order. The Evaluation page can be opened without signing in. In Genie Chat, open Voice, choose English (India) or Hindi (India), start recording, then use the final transcript to edit and send a message. Browser support and mixed-language recognition vary; typing remains available. Your browser may process audio via its speech service. Remaining work includes microphone acceptance testing, the remaining 15 sample intents, and deploying and verifying the latest frontend changes.
+
+### Final 40-intent evaluation (Phase 2)
+
+The historical public showcase contains 25 completed cases, 24 strict passes and
+one strict failure. Do not overwrite it with partial or synthetic scores.
+
+Run from the local repository (not the public deployment). Use your existing
+private dataset, database and configured model. The evaluation creates isolated
+evaluation accounts and may place simulated orders only after the harness's
+explicit approval turns. It consumes model API quota.
+
+1. Review and commit the evaluated code so the working tree is clean. Restart
+   the local server from that exact checkout with `npm run dev:server`.
+2. In another terminal, run `npm run eval -- --final --limit 40 --dry-run`.
+3. Run `npm run eval -- --final --limit 40`. Intent 5 and 26–40 run first,
+   then the other original intents. The runner saves private results after each case.
+4. If quota or execution errors pause the run, keep the original revision,
+   provider, model, local URL and dataset. Resume with
+   `npm run eval -- --final --resume evals/results/<latest-result>.json`.
+   Only uncompleted cases are retried. Strict failures are not silently rescored.
+5. When all 40 cases are completed, review the private report and run
+   `npm run eval:showcase -- evals/results/<complete-result>.json`.
+   Only the sanitized generated summary is publishable. Partial results are rejected.
+   Commit the summary separately after the evaluation.
+
+Token totals require complete usage for all completed cases/turns; missing
+provider usage is not zero. Cost is an estimate using historical Gemini
+Flash-Lite assumptions (USD 0.30/M input, USD 2.50/M output), not a bill, and
+does not include abandoned/retried attempts. The recorded Git SHA identifies
+the evaluator's checkout, not an independently verified server build. Keep
+raw results and credentials private. Do not change the catalogue or expected
+outcomes just to improve scores.

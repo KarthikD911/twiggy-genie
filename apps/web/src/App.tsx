@@ -1,7 +1,18 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { CANONICAL_ALLERGENS, type Allergen } from "@twiggy/shared";
 import type { HealthResponse } from "@twiggy/contracts";
 import { api, apiUrl, maskToken, readToken, streamChat, streamOrderEvents, writeToken } from "./api";
 import { EvaluationPage } from "./EvaluationPage";
+import { CartPanel, cartItemCount, money } from "./components/CartPanel";
+import { PreviewCard } from "./components/OrderPreview";
+import { CartDrawer } from "./components/CartDrawer";
+import { AuthPage } from "./components/AuthPage";
+import { VoiceInput } from "./components/VoiceInput";
+import { appendTranscript } from "./voice";
+import type { AuthSubmission } from "./auth-form";
+import { GenieDishCards, InlineTrace, QuickReplies } from "./components/GenieTurn";
+import { DiscoverRecovery, MemoryVault, OrderCard, budgetRecovery, reorderPlan } from "./components/ConsumerPages";
+import { cardAddBlock, cardSwitchBlock, previewMatchesCart, restoreTurnTraces } from "./chat-presentation";
 import { visibleOrderingRecommendations } from "./recommendations";
 import type {
   Cart,
@@ -18,14 +29,43 @@ import type {
   ToolTrace,
 } from "./types";
 
+const FOOD_CATEGORIES = [
+  ["Dosa", "dosa"], ["Paneer", "paneer"], ["Chinese", "noodles"],
+  ["Biryani", "biryani"], ["Chaat", "chaat"], ["Desserts", "dessert"],
+] as const;
+
+function foodCategory(name: string) {
+  if (/dosa|uttapam/i.test(name)) return "dosa";
+  if (/paneer/i.test(name)) return "paneer";
+  if (/noodle|chow mein|hakka/i.test(name)) return "noodles";
+  if (/biryani/i.test(name)) return "biryani";
+  if (/chaat|puri|bhel/i.test(name)) return "chaat";
+  if (/rasmalai/i.test(name)) return "dessert";
+  return null;
+}
+
+function Brand() {
+  return <div className="brand"><span className="brand-mark" aria-hidden="true">✦</span><span>Twiggy<span className="brand-accent"> Genie</span></span></div>;
+}
+
+const NAV_ICONS: Record<Page, string> = { chat: "✦", discover: "⌕", orders: "▤", profile: "◉", connect: "↗", evaluation: "▥" };
+
 const STARTERS = [
-  "Something spicy under ₹300.",
+  "Kuch teekha aur chatpata under ₹300.",
   "Find me a Jain lunch.",
-  "A quick vegetarian dinner.",
-  "I want my usual.",
+  "Light comforting dinner ₹500 ke andar.",
+  "Mera usual kya hai?",
   "Find a dessert under ₹150.",
 ];
 
+const ALLERGEN_LABELS: Record<Allergen, string> = {
+  peanut: "Peanuts", tree_nut: "Tree nuts", dairy: "Dairy", gluten: "Gluten",
+  soy: "Soy", egg: "Eggs", shellfish: "Shellfish",
+};
+const DIET_OPTIONS = [
+  ["veg", "Vegetarian"], ["jain", "Jain"], ["eggetarian", "Eggetarian"], ["nonveg", "All dietary types"],
+] as const;
+const dietLabel = (diet?: string | null) => DIET_OPTIONS.find(([id]) => id === diet)?.[1] ?? "Saved diet";
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 
 const CONNECT_TOOLS = [
@@ -93,45 +133,124 @@ export function App() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [voiceEpoch, setVoiceEpoch] = useState(0);
   const [tools, setTools] = useState<ToolTrace[]>([]);
+  const [interruptedTrace, setInterruptedTrace] = useState<ToolTrace[]>([]);
+  const traceHistory = useRef(new Map<string, ChatMessage[]>());
   const [discoverResults, setDiscoverResults] = useState<Recommendation[]>([]);
-  const [chatRecommendations, setChatRecommendations] = useState<Recommendation[]>([]);
   const [discoverNote, setDiscoverNote] = useState<string | null>(null);
+  const [discoverQuery, setDiscoverQuery] = useState("");
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [discoverSearched, setDiscoverSearched] = useState(false);
+  const [discoverSubmitted, setDiscoverSubmitted] = useState("");
+  const [discoverFailed, setDiscoverFailed] = useState(false);
+  const [discoverSort, setDiscoverSort] = useState("recommended");
+  const sortedDiscover = useMemo(() => {
+    const rows = [...discoverResults];
+    if (discoverSort === "price") rows.sort((a, b) => a.price - b.price);
+    if (discoverSort === "eta") rows.sort((a, b) => a.delivery_eta_minutes - b.delivery_eta_minutes);
+    if (discoverSort === "rating") rows.sort((a, b) => b.rating - a.rating);
+    return rows;
+  }, [discoverResults, discoverSort]);
   const [busy, setBusy] = useState(false);
+  const operation = useRef(false);
+  const cartVersion = useRef<number | null>(null);
+  const [chatPhase, setChatPhase] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const chatEnd = useRef<HTMLDivElement>(null);
+  const previewAnchor = useRef<HTMLDivElement>(null);
+
+  function beginOperation() {
+    if (operation.current) return false;
+    operation.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    return true;
+  }
+
+  function endOperation() {
+    operation.current = false;
+    setBusy(false);
+  }
+
+  function friendlyError(caught: unknown, fallback: string) {
+    if (caught instanceof TypeError && /fetch|load failed|network|connection/i.test(caught.message)) {
+      return "The connection to Twiggy Genie was lost. The free server may be waking up. Check your cart and orders before repeating an action.";
+    }
+    return caught instanceof Error ? caught.message : fallback;
+  }
+
+  function clearPreview() {
+    setPreview(null);
+    setPendingConfirmation(null);
+    setHighValueStage(false);
+  }
   const [error, setError] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<"login" | "signup">("signup");
+  const [cartCollapsed, setCartCollapsed] = useState(false);
+  const shoppingPage = page === "chat" || page === "discover";
+  const showCartSidebar = shoppingPage && !cartCollapsed;
+  function openCart() {
+    if (shoppingPage && window.matchMedia("(min-width: 1024px)").matches) {
+      setCartCollapsed(false);
+    } else {
+      setCartOpen(true);
+    }
+  }
   const [publicEvaluation, setPublicEvaluation] = useState(false);
   const [trackingMode, setTrackingMode] = useState<"sse" | "polling" | null>(null);
   const [memory, setMemory] = useState<PreferenceMemory | null>(null);
 
   const signedIn = Boolean(token && profile);
 
-  async function refreshWorkspace() {
-    if (!readToken()) return;
-    const [nextProfile, nextCart, nextReceipt, nextOrders, nextConversations, nextMemory] = await Promise.all([
-      api<Profile>("/api/profile"),
-      api<Cart>("/api/cart"),
-      api<SafetyReceipt>("/api/orders/safety-receipt"),
-      api<{ orders: OrderView[] }>("/api/orders"),
-      api<{ conversations: ConversationSummary[] }>("/api/conversations"),
-      api<PreferenceMemory>("/api/preferences/memory"),
+  async function refreshWorkspace(expectedPreview: Preview | undefined = undefined, chatOnly = false, orderPlaced = false) {
+    const session = readToken();
+    if (!session) return;
+    const options: RequestInit = chatOnly ? { signal: AbortSignal.timeout(15_000) } : {};
+    const [nextProfile, nextCart, nextReceipt, nextOrders, nextConversations, nextMemory] = await Promise.allSettled([
+      chatOnly ? Promise.resolve(profile!) : api<Profile>("/api/profile", {}, session),
+      api<Cart>("/api/cart", options, session),
+      api<SafetyReceipt>("/api/orders/safety-receipt", options, session),
+      chatOnly && !orderPlaced ? Promise.resolve({ orders }) : api<{ orders: OrderView[] }>("/api/orders", options, session),
+      api<{ conversations: ConversationSummary[] }>("/api/conversations", options, session),
+      chatOnly ? Promise.resolve(memory) : api<PreferenceMemory>("/api/preferences/memory", {}, session),
     ]);
-    setProfile(nextProfile);
-    setCart((current) => {
-      if (preview && current && current.version !== nextCart.version) {
-        setPreview(null);
-        setPendingConfirmation(null);
-        setHighValueStage(false);
+    if (readToken() !== session) return;
+    if (!chatOnly && nextProfile.status === "fulfilled") setProfile(nextProfile.value);
+    if (nextCart.status === "fulfilled") {
+      if (expectedPreview ? !previewMatchesCart(expectedPreview, nextCart.value)
+        : cartVersion.current !== null && cartVersion.current !== nextCart.value.version) {
+        clearPreview();
+        if (expectedPreview) setNotice("The cart changed while the preview was loading. Review the cart and preview again.");
       }
-      return nextCart;
-    });
-    setReceipt(nextReceipt);
-    setOrders(nextOrders.orders);
-    setConversations(nextConversations.conversations);
-    setMemory(nextMemory);
+      cartVersion.current = nextCart.value.version;
+      setCart(nextCart.value);
+    } else {
+      setCart(null);
+      clearPreview();
+    }
+    setReceipt(nextReceipt.status === "fulfilled" && nextCart.status === "fulfilled" ? nextReceipt.value : null);
+    if ((!chatOnly || orderPlaced) && nextOrders.status === "fulfilled") setOrders(nextOrders.value.orders);
+    if (nextConversations.status === "fulfilled") setConversations(nextConversations.value.conversations);
+    if (!chatOnly) setMemory(nextMemory.status === "fulfilled" ? nextMemory.value : null);
+    if (nextProfile.status === "rejected") throw nextProfile.reason;
+    if ([nextCart, nextReceipt, nextOrders, nextConversations, nextMemory].some((result) => result.status === "rejected")) {
+      setNotice("Some workspace details could not refresh. Use Refresh workspace to check the latest state.");
+    }
   }
+
+  const filterKey = JSON.stringify([profile?.diet, profile?.allergens, profile?.city, profile?.address, profile?.budget, cart?.request_diet, cart?.request_budget, cart?.request_exclude_allergens]);
+  const previousFilterKey = useRef(filterKey);
+  useEffect(() => {
+    if (previousFilterKey.current === filterKey) return;
+    previousFilterKey.current = filterKey;
+    setDiscoverResults([]);
+    setDiscoverNote(null);
+    setDiscoverSearched(false);
+    setDiscoverFailed(false);
+  }, [filterKey]);
 
   useEffect(() => {
     void fetch(apiUrl("/api/health"))
@@ -146,10 +265,25 @@ export function App() {
 
   useEffect(() => {
     if (!token) return;
-    void refreshWorkspace().catch((caught: unknown) => {
-      setError(caught instanceof Error ? caught.message : "Could not load your workspace.");
+    const saved = sessionStorage.getItem("twiggy.active-conversation");
+    void refreshWorkspace().then(() => {
+      if (saved && readToken() === token && sessionStorage.getItem("twiggy.active-conversation") === saved) {
+        void openConversation(saved);
+      }
+    }).catch((caught: unknown) => {
+      setError(friendlyError(caught, "Could not load your workspace."));
     });
   }, [token]);
+
+  useEffect(() => {
+    if (page === "chat" && (messages.length || chatPhase)) {
+      chatEnd.current?.scrollIntoView({ block: "end", behavior: "auto" });
+    }
+  }, [messages.length, chatPhase, page]);
+
+  useEffect(() => {
+    if (preview && !busy) previewAnchor.current?.scrollIntoView({ block: "nearest", behavior: "auto" });
+  }, [preview, busy]);
 
   useEffect(() => {
     if (!activeOrderId || !token) {
@@ -157,23 +291,30 @@ export function App() {
       return;
     }
 
+    setTrackingMode(null);
     const applyOrder = (order: OrderView) => {
-      setOrders((current) => [order, ...current.filter((item) => item.order_id !== order.order_id)]);
+      if (cancelled || readToken() !== token || order.order_id !== activeOrderId) return;
+      setOrders((current) => current.some((item) => item.order_id === order.order_id)
+        ? current.map((item) => item.order_id === order.order_id ? order : item) : [order, ...current]);
     };
 
     let cancelled = false;
     let pollTimer: number | undefined;
     let retryTimer: number | undefined;
     let retries = 0;
+    let polling = false;
     const controller = new AbortController();
 
     const startPolling = () => {
       if (cancelled || pollTimer !== undefined) return;
       setTrackingMode("polling");
       pollTimer = window.setInterval(() => {
-        void api<OrderView>(`/api/orders/${activeOrderId}`)
+        if (polling || cancelled) return;
+        polling = true;
+        void api<OrderView>(`/api/orders/${activeOrderId}`, { signal: controller.signal })
           .then(applyOrder)
-          .catch(() => undefined);
+          .catch(() => undefined)
+          .finally(() => { polling = false; });
       }, 3000);
     };
 
@@ -183,7 +324,7 @@ export function App() {
         activeOrderId,
         (event) => {
           const order = event.order as OrderView | undefined;
-          if (order?.order_id) {
+          if (!cancelled && order?.order_id === activeOrderId) {
             applyOrder(order);
             setTrackingMode("sse");
           }
@@ -192,6 +333,7 @@ export function App() {
       )
         .then(() => {
           if (cancelled) return;
+          setTrackingMode(null);
           if (retries < 2) {
             retries += 1;
             retryTimer = window.setTimeout(connect, 1000);
@@ -201,6 +343,7 @@ export function App() {
         })
         .catch(() => {
           if (cancelled || controller.signal.aborted) return;
+          setTrackingMode(null);
           if (retries < 2) {
             retries += 1;
             retryTimer = window.setTimeout(connect, 1000);
@@ -219,60 +362,25 @@ export function App() {
     };
   }, [activeOrderId, token]);
 
-  async function handleAuth(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setBusy(true);
-    setError(null);
+  async function handleAuth(submission: AuthSubmission) {
+    if (!beginOperation()) return;
     try {
-      if (authMode === "signup") {
-        const result = await api<{ token: string }>(
-          "/api/auth/signup",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              email: String(form.get("email") ?? ""),
-              password: String(form.get("password") ?? ""),
-              display_name: String(form.get("display_name") ?? ""),
-              city: String(form.get("city") ?? "Bengaluru"),
-              address: String(form.get("address") ?? ""),
-              diet: String(form.get("diet") ?? "veg"),
-              allergens: String(form.get("allergens") ?? "")
-                .split(",")
-                .map((value) => value.trim())
-                .filter(Boolean),
-              budget: Number(form.get("budget") ?? 500),
-            }),
-          },
-          "",
-        );
-        writeToken(result.token);
-        setToken(result.token);
-      } else {
-        const result = await api<{ token: string }>(
-          "/api/auth/login",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              email: String(form.get("email") ?? ""),
-              password: String(form.get("password") ?? ""),
-            }),
-          },
-          "",
-        );
-        writeToken(result.token);
-        setToken(result.token);
-      }
+      const result = await api<{ token: string }>(
+        submission.mode === "signup" ? "/api/auth/signup" : "/api/auth/login",
+        { method: "POST", body: JSON.stringify(submission.payload) },
+        "",
+      );
+      writeToken(result.token);
+      setToken(result.token);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Authentication failed.");
+      setError(friendlyError(caught, "Authentication failed."));
     } finally {
-      setBusy(false);
+      endOperation();
     }
   }
 
   async function createEvalSession() {
-    setBusy(true);
-    setError(null);
+    if (!beginOperation()) return;
     try {
       const result = await api<{ token: string }>(
         "/api/eval/token",
@@ -285,26 +393,44 @@ export function App() {
       writeToken(result.token);
       setToken(result.token);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not create an evaluation session.");
+      setError(friendlyError(caught, "Could not create an evaluation session."));
     } finally {
-      setBusy(false);
+      endOperation();
     }
   }
 
   async function logout() {
+    if (!beginOperation()) return;
     try {
       await api("/api/auth/logout", { method: "POST" });
     } catch {
       // Local session is cleared even if the server token is already gone.
     }
     writeToken("");
+    sessionStorage.removeItem("twiggy.active-conversation");
     setToken("");
+    traceHistory.current.clear();
     setProfile(null);
     setMemory(null);
     setCart(null);
     setPreview(null);
     setMessages([]);
     setConversationId(null);
+    setOrders([]);
+    setConversations([]);
+    setReceipt(null);
+    setTools([]);
+    setInterruptedTrace([]);
+    setDiscoverResults([]);
+    setDiscoverQuery("");
+    setDiscoverSubmitted("");
+    setDiscoverSearched(false);
+    setDiscoverFailed(false);
+    setDiscoverNote(null);
+    setActiveOrderId(null);
+    cartVersion.current = null;
+    clearPreview();
+    endOperation();
   }
 
   async function sendChat(message: string, approve = false) {
@@ -312,143 +438,224 @@ export function App() {
       setError("Sign in before chatting with Genie.");
       return;
     }
-    setBusy(true);
-    setError(null);
+    if (!message.trim() || !beginOperation()) return;
     setProviderError(null);
-    setChatRecommendations([]);
-    setMessages((current) => [...current, { role: "user", content: message }]);
+    setDraft("");
+    setChatPhase("Connecting to Genie…");
+    setTools([]);
+    setInterruptedTrace([]);
+    const turnTools: ToolTrace[] = [];
+    const userMessage: ChatMessage = { role: "user", content: message };
+    setMessages((current) => [...current, userMessage]);
+    let receivedPreview: Preview | undefined;
+    let finished = false;
+    let orderPlaced = false;
+    let currentConversation = conversationId;
+    let finalRecommendations: Recommendation[] = [];
     let assistant = "";
+    let chatFailed = false;
     try {
       await streamChat({ message, conversation_id: conversationId ?? undefined, approve }, (event) => {
+        if (typeof event.conversation_id === "string") {
+          currentConversation = event.conversation_id;
+          sessionStorage.setItem("twiggy.active-conversation", event.conversation_id);
+          setConversationId(event.conversation_id);
+        }
+        if (event.type === "conversation") setChatPhase("Understanding your request…");
         if (event.type === "token" && typeof event.text === "string") {
           assistant += event.text;
+          setChatPhase("Preparing your reply…");
         }
         if (event.type === "tool" && typeof event.name === "string") {
-          setTools((current) => [
-            ...current,
-            {
-              name: event.name as string,
-              status: String(event.status ?? ""),
-              duration_ms: typeof event.duration_ms === "number" ? event.duration_ms : undefined,
-              summary: String(event.summary ?? ""),
-              input_summary: typeof event.input_summary === "string" ? event.input_summary : undefined,
-              result_summary: typeof event.result_summary === "string" ? event.result_summary : undefined,
-              error: typeof event.error === "string" ? event.error : undefined,
-            },
-          ]);
-          if (event.status === "succeeded") {
-            if (event.name !== "preview_order" && event.name !== "view_cart" && event.name !== "search_restaurants" && event.name !== "get_menu") {
-              setPreview(null);
-              setPendingConfirmation(null);
-              setHighValueStage(false);
-            }
-            void refreshWorkspace().catch(() => undefined);
+          const labels: Record<string, string> = {
+            catalogue_search: "Searching the verified catalogue…", search_restaurants: "Searching available dishes…", get_menu: "Checking the menu…",
+            add_to_cart: "Updating your cart…", preview_order: "Checking your order…",
+            view_cart: "Checking your cart…", place_order: "Confirming your simulated order…",
+          };
+          if (event.status === "started") setChatPhase(labels[event.name] ?? "Checking your request…");
+          turnTools.push({
+            name: event.name as string, status: String(event.status ?? ""),
+            duration_ms: typeof event.duration_ms === "number" ? event.duration_ms : undefined,
+            summary: String(event.summary ?? ""),
+            input_summary: typeof event.input_summary === "string" ? event.input_summary : undefined,
+            result_summary: typeof event.result_summary === "string" ? event.result_summary : undefined,
+            error: typeof event.error === "string" ? event.error : undefined,
+          });
+          setTools([...turnTools]);
+          if (event.status === "succeeded" && !["preview_order", "view_cart", "search_restaurants", "get_menu", "catalogue_search"].includes(event.name)) {
+            clearPreview();
+            receivedPreview = undefined;
           }
         }
         if (event.type === "preview" && event.preview && typeof event.preview === "object") {
-          const nextPreview = event.preview as Preview;
-          setPreview(nextPreview);
-          if (nextPreview.safety_receipt) setReceipt(nextPreview.safety_receipt);
+          receivedPreview = event.preview as Preview;
+          setPreview(receivedPreview);
+          setPendingConfirmation(null);
+          setHighValueStage(false);
         }
         if (event.type === "recommendations" && Array.isArray(event.recommendations)) {
-          setChatRecommendations(event.recommendations as Recommendation[]);
+          finalRecommendations = event.recommendations as Recommendation[];
         }
         if (event.type === "error") {
+          chatFailed = true;
           const messageText = String(event.message ?? event.error ?? "Chat failed.");
-          if (
-            event.error === "LLM_PROVIDER_ERROR" ||
-            event.error === "LLM_NOT_CONFIGURED" ||
-            /provider|timed out|503|unavailable/i.test(messageText)
-          ) {
-            setProviderError(messageText);
-          } else {
-            setError(messageText);
-          }
+          setProviderError(messageText);
+          clearPreview();
+          receivedPreview = undefined;
         }
         if (event.type === "done") {
-          if (typeof event.conversation_id === "string") setConversationId(event.conversation_id);
-          const finalText =
-            typeof event.message === "string" && event.message ? event.message : assistant;
-          if (finalText) setMessages((current) => [...current, { role: "assistant", content: finalText }]);
-          if (event.status === "AWAITING_HIGH_VALUE_CONFIRMATION") setHighValueStage(true);
-          if (
-            event.status !== "AWAITING_CONFIRMATION" &&
-            event.status !== "AWAITING_HIGH_VALUE_CONFIRMATION"
-          ) {
-            setPreview(null);
-            setHighValueStage(false);
-            setPendingConfirmation(null);
+          finished = true;
+          const finalText = typeof event.message === "string" && event.message ? event.message : assistant;
+          const recommendations = Array.isArray(event.recommendations)
+            ? event.recommendations as Recommendation[] : finalRecommendations;
+          if (finalText) {
+            const reply: ChatMessage = { role: "assistant", content: finalText, recommendations, trace: [...turnTools] };
+            setMessages((current) => [...current, reply]);
+            if (currentConversation) {
+              traceHistory.current.set(currentConversation, [...messages, userMessage, reply]);
+              // Keep evidence in memory only; the API does not retain tool summaries.
+              if (traceHistory.current.size > 30) traceHistory.current.delete(traceHistory.current.keys().next().value!);
+            }
+            setTools([]);
+            if (!chatFailed || finalText.includes("searched the catalogue directly") || finalText.includes("checked the eligible catalogue directly")) setProviderError(null);
+            else if (!approve) setDraft(message);
           }
-          if (event.status === "ORDER_PLACED") {
-            setPreview(null);
-            setHighValueStage(false);
-            setPendingConfirmation(null);
-          }
-          void refreshWorkspace().catch(() => undefined);
+          if (!["AWAITING_CONFIRMATION", "AWAITING_HIGH_VALUE_CONFIRMATION"].includes(String(event.status))) {
+            clearPreview();
+            receivedPreview = undefined;
+          } else if (event.status === "AWAITING_HIGH_VALUE_CONFIRMATION") setHighValueStage(true);
+          if (event.status === "ORDER_PLACED") { orderPlaced = true; setPage("orders"); }
         }
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Chat failed.");
+      clearPreview();
+      receivedPreview = undefined;
+      setError(friendlyError(caught, "Genie could not finish. Check your cart before trying again."));
+      if (!finished) setInterruptedTrace([...turnTools]);
+      if (!approve) setDraft(message);
+      // Try one read-only recovery. Never automatically repeat a chat POST.
+      if (!finished && currentConversation) {
+        try {
+          const recovered = await api<{ messages: Array<{ role: string; content: string; recommendations?: Recommendation[] }> }>(
+            `/api/conversations/${currentConversation}`, { signal: AbortSignal.timeout(10_000) });
+          if (recovered.messages.at(-1)?.role === "assistant" && recovered.messages.at(-2)?.content === message) {
+            const rows = recovered.messages.filter((row) => row.role === "user" || row.role === "assistant")
+              .map((row) => ({ role: row.role as "user" | "assistant", content: row.content, recommendations: row.recommendations }));
+            setMessages(restoreTurnTraces(rows, traceHistory.current.get(currentConversation)));
+            setError(null);
+            setProviderError(null);
+            setDraft("");
+            setNotice("Recovered the saved reply. Check your cart and generate a fresh preview before any confirmation.");
+          }
+        } catch { /* Keep the original error; the user can reopen the conversation. */ }
+      }
+      // A failed response is not proof that the POST had no effect.
+      // Do not automatically resubmit or reuse a confirmation.
     } finally {
-      setBusy(false);
+      setChatPhase("Refreshing your cart…");
+      try {
+        await refreshWorkspace(finished && !chatFailed ? receivedPreview : undefined, true, orderPlaced || !finished || chatFailed);
+      } catch (caught) {
+        setNotice(friendlyError(caught, "Could not refresh the workspace."));
+      }
+      setChatPhase(null);
+      setTools([]);
+      endOperation();
     }
   }
 
   async function addDish(dishId: string) {
-    setBusy(true);
-    setError(null);
+    if (!beginOperation()) return;
     try {
       await api("/api/cart/items", { method: "POST", body: JSON.stringify({ dish_id: dishId, quantity: 1 }) });
-      setPreview(null);
-      setPendingConfirmation(null);
+      clearPreview();
+      setNotice("Added to your cart.");
       await refreshWorkspace();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not add that dish.");
+      clearPreview();
+      setError(friendlyError(caught, "Could not add that dish."));
+      await refreshWorkspace().catch(() => undefined);
     } finally {
-      setBusy(false);
+      endOperation();
+    }
+  }
+
+  async function switchRestaurant(item: Recommendation) {
+    if (!cart || cardSwitchBlock(item, cart, profile) || operation.current) return;
+    const existing = cart.items[0];
+    if (!existing || !window.confirm(
+      `Switch to ${item.restaurant_name}? This replaces ${existing.quantity} × ${existing.name} (${rupees(cart.total)}) with 1 × ${item.name} (shown at ${rupees(item.price)}). Current price and restrictions will be checked. No order will be placed.`
+    )) return;
+    if (!beginOperation()) return;
+    try {
+      await api(`/api/cart/items/${existing.id}/replace`, { method: "POST", body: JSON.stringify({
+        dish_id: item.dish_id, quantity: 1, expected_cart_version: cart.version,
+      }) });
+      clearPreview();
+      setNotice("Cart switched. Review your cart before previewing.");
+      await refreshWorkspace();
+    } catch (caught) {
+      clearPreview();
+      setError(friendlyError(caught, "Could not switch your cart. Review it before trying again."));
+      await refreshWorkspace().catch(() => undefined);
+    } finally {
+      endOperation();
     }
   }
 
   async function updateQuantity(itemId: string, quantity: number) {
-    setBusy(true);
-    setError(null);
+    if (!beginOperation()) return;
     try {
       if (quantity < 1) {
         await api(`/api/cart/items/${itemId}`, { method: "DELETE" });
       } else {
         await api(`/api/cart/items/${itemId}`, { method: "PATCH", body: JSON.stringify({ quantity }) });
       }
-      setPreview(null);
-      setPendingConfirmation(null);
+      clearPreview();
       await refreshWorkspace();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not update the cart.");
+      clearPreview();
+      setError(friendlyError(caught, "Could not update the cart."));
+      await refreshWorkspace().catch(() => undefined);
     } finally {
-      setBusy(false);
+      endOperation();
     }
   }
 
   async function previewCart() {
-    setBusy(true);
-    setError(null);
+    if (!beginOperation()) return;
     try {
       const next = await api<Preview>("/api/orders/preview", { method: "POST", body: "{}" });
       setPreview(next);
       setPendingConfirmation(next.confirmation_id ?? null);
       setHighValueStage(false);
       if (next.safety_receipt) setReceipt(next.safety_receipt);
-      await refreshWorkspace();
+      await refreshWorkspace(next);
     } catch (caught) {
       setPreview(null);
       setPendingConfirmation(null);
-      setError(caught instanceof Error ? caught.message : "Preview failed.");
+      setError(friendlyError(caught, "Preview failed."));
       await refreshWorkspace().catch(() => undefined);
     } finally {
-      setBusy(false);
+      endOperation();
     }
   }
 
+  function dismissPreview(edit = false) {
+    if (operation.current) return;
+    const conversationPreview = Boolean(conversationId && preview && !pendingConfirmation);
+    clearPreview();
+    if (edit) openCart();
+    if (conversationPreview) void sendChat("Cancel the order preview.");
+  }
+
   async function confirmPreview() {
+    if (operation.current) return;
+    if (!preview || !previewMatchesCart(preview, cart)) {
+      clearPreview();
+      setError("Your cart no longer matches this preview. Preview it again before confirming.");
+      return;
+    }
     if (conversationId && preview && !pendingConfirmation) {
       await sendChat(highValueStage ? "Confirm order." : "Yes, place the order.", true);
       return;
@@ -457,8 +664,7 @@ export function App() {
       setError("Preview the cart before confirming.");
       return;
     }
-    setBusy(true);
-    setError(null);
+    if (!beginOperation()) return;
     try {
       const placed = await api<OrderView>("/api/orders", {
         method: "POST",
@@ -486,16 +692,24 @@ export function App() {
             : current,
         );
       } else {
-        setError(failed.message);
+        setError(friendlyError(failed, "Could not confirm the order."));
+        clearPreview();
+        await refreshWorkspace().catch(() => undefined);
       }
     } finally {
-      setBusy(false);
+      endOperation();
     }
   }
 
   async function runDiscover(query: string) {
-    setBusy(true);
-    setError(null);
+    if (!beginOperation()) return;
+    setDiscoverLoading(true);
+    setDiscoverSearched(true);
+    setDiscoverFailed(false);
+    setDiscoverSubmitted(query.trim());
+    setDiscoverQuery(query);
+    setDiscoverResults([]);
+    setDiscoverNote(null);
     try {
       const result = await api<{
         recommendations: Recommendation[];
@@ -503,34 +717,229 @@ export function App() {
         exact_match: boolean;
       }>("/api/smart-basket", {
         method: "POST",
-        body: JSON.stringify({ query, limit: 3 }),
+        body: JSON.stringify({ ...(query.trim() ? { query: query.trim() } : {}), limit: 10 }),
       });
-      setDiscoverResults(result.recommendations);
+      // Alternatives are not search results. Browsing other dishes requires a new, explicit search.
+      setDiscoverResults(result.exact_match ? result.recommendations : []);
       setDiscoverNote(result.exact_match ? null : result.no_match_message);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Discover failed.");
+      setDiscoverFailed(true);
+      setError(friendlyError(caught, "Discover failed."));
     } finally {
-      setBusy(false);
+      setDiscoverLoading(false);
+      endOperation();
     }
   }
 
   async function openConversation(id: string) {
-    const result = await api<{ messages: Array<{ role: string; content: string }> }>(`/api/conversations/${id}`);
-    setConversationId(id);
-    setMessages(
-      result.messages
-        .filter((row) => row.role === "user" || row.role === "assistant")
-        .map((row) => ({ role: row.role as "user" | "assistant", content: row.content })),
-    );
-    setChatRecommendations([]);
+    if (!beginOperation()) return;
+    try {
+      const result = await api<{ messages: Array<{ role: string; content: string; recommendations?: Recommendation[] }> }>(`/api/conversations/${id}`);
+      const title = result.messages.find((message) => message.role === "user")?.content.trim().replace(/\s+/g, " ").slice(0, 100);
+      if (title) setConversations((current) => current.map((item) => item.id === id ? { ...item, title } : item));
+      setConversationId(id);
+      sessionStorage.setItem("twiggy.active-conversation", id);
+      const rows = result.messages.filter((row) => row.role === "user" || row.role === "assistant")
+        .map((row) => ({ role: row.role as "user" | "assistant", content: row.content, recommendations: row.recommendations }));
+      setMessages(restoreTurnTraces(rows, traceHistory.current.get(id)));
+      setTools([]);
+      setInterruptedTrace([]);
+      clearPreview();
+      setProviderError(null);
+      setPage("chat");
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not open that conversation."));
+    } finally {
+      endOperation();
+    }
+  }
+
+  function newConversation() {
+    if (operation.current) return;
+    setVoiceEpoch((current) => current + 1);
+    sessionStorage.removeItem("twiggy.active-conversation");
+    setConversationId(null);
+    setMessages([]);
     setTools([]);
+    setInterruptedTrace([]);
+    clearPreview();
+    setProviderError(null);
+    setError(null);
+    setNotice(null);
+    setDraft("");
     setPage("chat");
   }
 
-  const activeOrder = useMemo(
-    () => orders.find((order) => order.order_id === activeOrderId) ?? orders[0] ?? null,
-    [orders, activeOrderId],
-  );
+  async function refreshAction() {
+    if (!beginOperation()) return;
+    try {
+      await refreshWorkspace();
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not refresh the workspace."));
+    } finally { endOperation(); }
+  }
+
+  function invalidateSettingsViews() {
+    clearPreview();
+    setDiscoverResults([]);
+    setDiscoverNote(null);
+    setDiscoverSearched(false);
+    setDiscoverFailed(false);
+  }
+
+  async function saveRequestSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!cart || !profile) return;
+    const form = new FormData(event.currentTarget);
+    const diet = String(form.get("diet") ?? "") || null;
+    const budgetText = String(form.get("budget") ?? "").trim();
+    const exclude_allergens = form.getAll("allergens").map(String);
+    await updateRequestSettings({ diet, budget: budgetText ? Number(budgetText) : null, exclude_allergens });
+  }
+
+  async function updateRequestSettings(patch: { diet?: string | null; budget?: number | null; exclude_allergens?: string[] }) {
+    if (!cart || !profile || operation.current) return;
+    const removed = patch.exclude_allergens === undefined ? [] : (cart.request_exclude_allergens ?? []).filter((item) => !patch.exclude_allergens!.includes(item));
+    if (removed.length && !window.confirm(`Remove request exclusions: ${removed.map((item) => ALLERGEN_LABELS[item as Allergen] ?? item).join(", ")}? Only continue if these exclusions are no longer needed. Saved profile exclusions still apply.`)) return;
+    if (!beginOperation()) return;
+    try {
+      const next = await api<Cart>("/api/cart/request-constraints", {
+        method: "PATCH", body: JSON.stringify({ version: cart.version, ...patch }),
+      });
+      setCart(next);
+      invalidateSettingsViews();
+      await refreshWorkspace();
+      setNotice("Active filters saved. Your saved profile and cart contents have not changed.");
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not save active filters."));
+      await refreshWorkspace().catch(() => undefined);
+    } finally { endOperation(); }
+  }
+
+  async function saveProfileSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile) return;
+    const form = new FormData(event.currentTarget);
+    const allergens = form.getAll("allergens").map(String);
+    const removed = profile.allergens.filter((item) => !allergens.includes(item));
+    if (removed.length && !window.confirm(`Remove saved allergen exclusions: ${removed.join(", ")}? Only continue if these preferences are correct.`)) return;
+    if (!beginOperation()) return;
+    try {
+      const next = await api<Profile>("/api/profile", { method: "PATCH", body: JSON.stringify({
+        display_name: String(form.get("display_name")), city: String(form.get("city")), address: String(form.get("address")),
+        diet: String(form.get("diet")), allergens,
+      }) });
+      setProfile(next);
+      invalidateSettingsViews();
+      await refreshWorkspace();
+      setNotice("Saved profile updated. Active request restrictions still apply until you change them.");
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not save your profile."));
+    } finally { endOperation(); }
+  }
+
+  async function saveBudget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile || !beginOperation()) return;
+    const budget = Number(new FormData(event.currentTarget).get("saved_budget"));
+    try {
+      if (profile.budget !== null && budget > profile.budget) {
+        const approval = await api<{ approval_id: string; requested_budget: number }>("/api/profile/budget-requests", { method: "POST", body: JSON.stringify({ budget }) });
+        if (!window.confirm(`Approve increasing your saved budget from ₹${profile.budget} to ₹${approval.requested_budget}? This does not place an order.`)) {
+          setNotice("Budget increase not approved. Your saved budget is unchanged.");
+          return;
+        }
+        await api<Profile>("/api/profile/budget-requests/confirm", { method: "POST", body: JSON.stringify({ approval_id: approval.approval_id }) });
+      } else {
+        await api<Profile>("/api/profile", { method: "PATCH", body: JSON.stringify({ budget }) });
+      }
+      invalidateSettingsViews();
+      await refreshWorkspace();
+      setNotice("Saved budget updated. Your active request budget still applies if it is lower.");
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not update the saved budget."));
+    } finally { endOperation(); }
+  }
+
+  async function updateMemory(clear = false) {
+    if (!memory || operation.current) return;
+    if (clear && !window.confirm("Clear learned suggestions? Your order history and memory on/off setting will stay unchanged.")) return;
+    if (!beginOperation()) return;
+    try {
+      const next = await api<PreferenceMemory>(clear ? "/api/preferences/memory/clear" : "/api/preferences/memory", {
+        method: clear ? "POST" : "PATCH",
+        body: clear ? "{}" : JSON.stringify({ enabled: !(memory?.enabled ?? true) }),
+      });
+      setMemory(next);
+      setProfile((current) => current ? { ...current, preference_memory_enabled: next.enabled } : current);
+      setNotice(clear ? "Preference memory cleared." : "Preference memory updated.");
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not update preference memory."));
+    } finally { endOperation(); }
+  }
+
+  async function cancelOrder(id: string) {
+    if (!beginOperation()) return;
+    try {
+      await api(`/api/orders/${id}/cancel`, { method: "POST", body: "{}" });
+      await refreshWorkspace();
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not cancel the order."));
+    } finally { endOperation(); }
+  }
+
+  async function raiseDiscoverBudget() {
+    const budget = budgetRecovery(cart, profile);
+    if (budget === null || !cart || !beginOperation()) return;
+    try {
+      const next = await api<Cart>("/api/cart/request-constraints", {
+        method: "PATCH", body: JSON.stringify({ version: cart.version, budget }),
+      });
+      setCart(next);
+      invalidateSettingsViews();
+      await refreshWorkspace();
+      setNotice(`Request budget updated to ₹${budget}. Search again with the new limit; saved protections remain active.`);
+    } catch (caught) {
+      setError(friendlyError(caught, "Could not update the request budget."));
+      await refreshWorkspace().catch(() => undefined);
+    } finally { endOperation(); }
+  }
+
+  async function reorder(order: OrderView) {
+    const plan = reorderPlan(order);
+    const session = readToken();
+    if (!plan || !session || !cart || cart.items.length || !beginOperation()) return;
+    let acknowledged = 0;
+    try {
+      const latest = await api<Cart>("/api/cart", {}, session);
+      if (readToken() !== session) return;
+      if (latest.items.length) {
+        setNotice("Your cart already has items. Review it before reordering.");
+        await refreshWorkspace();
+        setCartOpen(true);
+        return;
+      }
+      clearPreview();
+      for (const item of plan) {
+        if (readToken() !== session) return;
+        await api("/api/cart/items", { method: "POST", body: JSON.stringify(item) }, session);
+        acknowledged++;
+      }
+      await refreshWorkspace();
+      setNotice("Previous dishes added to your cart. Review current prices and safety checks before previewing.");
+      setCartOpen(true);
+    } catch (caught) {
+      clearPreview();
+      if (readToken() === session) {
+        await refreshWorkspace().catch(() => undefined);
+        setError(`Reorder stopped (${acknowledged}/${plan.length} item lines acknowledged). ${friendlyError(caught, "Could not add a dish.")} Review the cart before retrying. No order was placed.`);
+        setCartOpen(true);
+      }
+    } finally { endOperation(); }
+  }
+  const discoverFilters = `${dietLabel(cart?.effective_diet ?? profile?.diet)} · ${cart?.effective_budget != null ? `₹${cart.effective_budget} limit` : "saved budget"}${[...new Set([...(profile?.allergens ?? []), ...(cart?.request_exclude_allergens ?? [])])].map((allergen) => ` · No ${ALLERGEN_LABELS[allergen as Allergen] ?? allergen}`).join("")}`;
+  const visibleDiscover = visibleOrderingRecommendations(sortedDiscover);
+
 
   if (!signedIn && publicEvaluation) {
     return (
@@ -543,72 +952,34 @@ export function App() {
     );
   }
 
+  if (!signedIn && token) {
+    return <main className="mx-auto max-w-lg space-y-4 px-5 py-16">
+      <h1 className="text-2xl font-semibold">Connecting to your workspace</h1>
+      <p>The free server may take a moment to wake up.</p>
+      {error && <p role="alert">{error}</p>}
+      <button className="rounded-xl border px-4 py-2" disabled={busy} onClick={() => void refreshAction()}>Refresh workspace</button>
+      <button className="ml-3 underline" disabled={busy} onClick={() => void logout()}>Sign out</button>
+    </main>;
+  }
+
   if (!signedIn) {
-    return (
-      <main className="mx-auto flex min-h-screen max-w-xl flex-col gap-6 px-5 py-10">
-        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[#E85D24]">Twiggy Genie</p>
-        <h1 className="text-4xl font-semibold">What are you craving today?</h1>
-        <p className="text-[#3d3d3a]">
-          Sign in to use the real cart, Safety Receipt, and Genie chat. Tokens stay in this browser session only.
-        </p>
-        <form className="space-y-3 rounded-3xl border border-[#eadfce] bg-white p-5" onSubmit={(event) => void handleAuth(event)}>
-          {authMode === "signup" ? (
-            <>
-              <input className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="display_name" placeholder="Name" required />
-              <input className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="address" placeholder="Delivery address" required />
-              <select className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="city" defaultValue="Bengaluru">
-                {CITIES.map((city) => (
-                  <option key={city}>{city}</option>
-                ))}
-              </select>
-              <select className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="diet" defaultValue="veg">
-                <option value="veg">Vegetarian</option>
-                <option value="jain">Jain</option>
-                <option value="eggetarian">Eggetarian</option>
-                <option value="nonveg">Non-vegetarian</option>
-              </select>
-              <input className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="allergens" placeholder="Allergens, comma separated" />
-              <input className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="budget" type="number" defaultValue={500} />
-            </>
-          ) : null}
-          <input className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="email" type="email" placeholder="Email" required />
-          <input className="w-full rounded-xl border border-[#eadfce] px-3 py-2" name="password" type="password" placeholder="Password, at least 8 characters" required />
-          <button className="w-full rounded-xl bg-[#E85D24] px-4 py-2 text-white" disabled={busy} type="submit">
-            {authMode === "signup" ? "Create account" : "Log in"}
-          </button>
-        </form>
-        <div className="flex flex-wrap gap-3 text-sm">
-          <button className="underline" onClick={() => setAuthMode(authMode === "signup" ? "login" : "signup")}>
-            {authMode === "signup" ? "Already have an account? Log in" : "Need an account? Sign up"}
-          </button>
-          <button className="underline" disabled={busy} onClick={() => void createEvalSession()}>
-            Start an evaluation session
-          </button>
-          <button className="underline" onClick={() => setPublicEvaluation(true)}>
-            View evaluation showcase
-          </button>
-        </div>
-        <p className="text-sm text-[#5c5c58]">
-          An evaluation session creates a fresh isolated user on this server. It works for local development and the deployed app.
-        </p>
-        {error ? <p className="text-[#9b2c2c]">{error}</p> : null}
-      </main>
-    );
+    return <AuthPage brand={<Brand />} busy={busy} error={error} onAuth={handleAuth}
+      onClearError={() => setError(null)} onEvaluation={createEvalSession} onShowcase={() => setPublicEvaluation(true)} />;
   }
 
   return (
-    <div className="min-h-screen bg-[#FFF9F2] text-[#20201E]">
+    <div className="genie-app">
       <header className="flex items-center justify-between border-b border-[#eadfce] bg-white px-4 py-3 lg:hidden">
-        <strong>Twiggy Genie</strong>
-        <button className="rounded-xl border border-[#eadfce] px-3 py-1" onClick={() => setCartOpen(true)}>
-          Cart {cart?.items.length ?? 0}
+        <Brand />
+        <button className="mobile-cart-button" onClick={() => setCartOpen(true)}>
+          Cart · {cart ? cartItemCount(cart) : "—"}
         </button>
       </header>
 
-      <div className="mx-auto grid min-h-screen max-w-[1440px] lg:grid-cols-[240px_minmax(0,1fr)_340px]">
-        <aside className="hidden border-r border-[#eadfce] bg-white p-5 lg:block">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[#E85D24]">Twiggy Genie</p>
-          <nav className="mt-6 space-y-2">
+      <div className={`workspace-grid ${showCartSidebar ? "workspace-with-cart" : "workspace-without-cart"}`}>
+        <aside className="workspace-sidebar hidden lg:block">
+          <Brand />
+          <nav className="workspace-nav" aria-label="Main navigation">
             {(
               [
                 ["chat", "Genie chat"],
@@ -621,37 +992,36 @@ export function App() {
             ).map(([id, label]) => (
               <button
                 key={id}
-                className={`block w-full rounded-xl px-3 py-2 text-left ${page === id ? "bg-[#FFF1E8] text-[#E85D24]" : ""}`}
+                className={`nav-item ${page === id ? "nav-active" : ""}`} aria-current={page === id ? "page" : undefined}
                 onClick={() => setPage(id)}
               >
-                {label}
+                <span className="nav-icon" aria-hidden="true">{NAV_ICONS[id]}</span>{label}
               </button>
             ))}
           </nav>
           <button
-            className="mt-6 w-full rounded-xl border border-[#eadfce] px-3 py-2"
-            onClick={() => {
-              setConversationId(null);
-              setMessages([]);
-              setTools([]);
-              setPreview(null);
-              setChatRecommendations([]);
-            }}
+            className="new-chat-button"
+            disabled={busy}
+            onClick={newConversation}
           >
-            New conversation
+            <span aria-hidden="true">＋</span> New conversation
           </button>
-          <div className="mt-6 space-y-2 text-sm">
-            <p className="font-semibold">Recent conversations</p>
+          <div className="history-list">
+            <p className="sidebar-label">Recent conversations</p>
+            {!conversations.length && <p className="text-xs text-[#737870] px-2">Your chats will appear here.</p>}
             {conversations.map((conversation) => (
-              <button key={conversation.id} className="block w-full truncate text-left" onClick={() => void openConversation(conversation.id)}>
-                {conversation.status} · {conversation.id.slice(-6)}
+              <button key={conversation.id} className={`conversation-link ${conversation.id === conversationId ? "conversation-link-active" : ""}`}
+                aria-current={conversation.id === conversationId ? "true" : undefined}
+                title={conversation.title || "Untitled conversation"} disabled={busy} onClick={() => void openConversation(conversation.id)}>
+                <span className="conversation-title">{conversation.title || "Untitled conversation"}</span>
+                <span className="conversation-date">{new Date(conversation.updatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
               </button>
             ))}
           </div>
         </aside>
 
-        <main className="flex min-h-screen flex-col px-4 py-5 lg:px-6">
-          <div className="mb-4 flex flex-wrap gap-2 lg:hidden">
+        <main className="workspace-main">
+          <nav className="mobile-nav lg:hidden" aria-label="Main navigation">
             {(
               [
                 ["chat", "Chat"],
@@ -662,249 +1032,190 @@ export function App() {
                 ["evaluation", "Evaluation"],
               ] as Array<[Page, string]>
             ).map(([id, label]) => (
-              <button key={id} className={`rounded-full px-3 py-1 text-sm ${page === id ? "bg-[#20201E] text-white" : "bg-white"}`} onClick={() => setPage(id)}>
+              <button key={id} className={`mobile-nav-item ${page === id ? "nav-active" : ""}`} aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>
                 {label}
               </button>
             ))}
-          </div>
+          </nav>
 
-          <p className="text-sm text-[#5c5c58]">
-            {health ? `${health.status} / ${health.database}` : "checking server…"} ·{" "}
-            {llm?.configured ? `${llm.provider} / ${llm.model}` : "model provider unavailable"} · {profile?.display_name}
-          </p>
+          <div className="workspace-topbar">
+            <span className="connection-label" title={llm?.configured ? `${llm.provider} / ${llm.model}` : "Model status unknown"}><span className={`connection-dot ${health?.database === "connected" ? "connected" : ""}`} />{profile?.display_name} · {health?.database === "connected" ? "Connected" : "Server status unknown"}</span>
+            <button type="button" className="text-xs underline" disabled={busy} onClick={() => void refreshAction()}>Refresh workspace</button>
+          </div>
+          {notice && <p role="status" className="mt-3 rounded-xl bg-[#e9f4ec] px-3 py-2 text-sm">{notice}</p>}
+          {busy && page !== "chat" && <p role="status" className="mt-3 text-sm">Working…</p>}
 
           {page === "chat" ? (
-            <section className="mt-4 flex flex-1 flex-col">
-              <h1 className="text-3xl font-semibold">What are you craving today?</h1>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {profile ? (
-                  <>
-                    <span className="rounded-full bg-white px-3 py-1 text-sm">{profile.diet}</span>
-                    <span className="rounded-full bg-white px-3 py-1 text-sm">{profile.city}</span>
-                    <span className="rounded-full bg-white px-3 py-1 text-sm">Budget {rupees(profile.budget)}</span>
-                    {profile.allergens.map((allergen) => (
-                      <span key={allergen} className="rounded-full bg-white px-3 py-1 text-sm">
-                        No {allergen}
-                      </span>
-                    ))}
-                  </>
-                ) : null}
+            <section className="chat-page mt-4 flex flex-1 flex-col">
+              <div className="genie-chat-heading">
+                <h1 className="page-title">{messages.length ? "Genie chat" : "What are you craving today?"}</h1>
+                <span className="genie-capabilities">Hinglish ready <span aria-hidden="true">·</span> Memory {memory ? memory.enabled ? "ON" : "OFF" : profile?.preference_memory_enabled === undefined ? "status unknown" : profile.preference_memory_enabled ? "ON" : "OFF"}</span>
               </div>
-              <div className="mt-4 flex flex-wrap gap-2">
+              {profile && <p className="consumer-muted mt-2">{profile.city}</p>}
+              {profile && cart && <RequestSettings profile={profile} cart={cart} busy={busy} onSave={saveRequestSettings} onClearAllergens={() => void updateRequestSettings({ exclude_allergens: [] })} />}
+              <div className="starter-row">
                 {STARTERS.map((starter) => (
-                  <button key={starter} className="rounded-full border border-[#eadfce] bg-white px-3 py-1 text-sm" onClick={() => void sendChat(starter)}>
+                  <button key={starter} className="starter-button" disabled={busy} onClick={() => void sendChat(starter)}>
                     {starter}
                   </button>
                 ))}
               </div>
-              <div className="mt-5 flex-1 space-y-3">
-                {messages.map((message, index) => (
-                  <article
-                    key={`${message.role}-${index}`}
-                    className={`max-w-2xl rounded-2xl px-4 py-3 ${message.role === "user" ? "ml-auto bg-[#20201E] text-white" : "bg-white"}`}
-                  >
-                    {message.content}
-                  </article>
-                ))}
+              <div className="mt-3 flex items-center gap-3 lg:hidden">
+                <button className="text-sm underline" disabled={busy} onClick={newConversation}>New conversation</button>
+                <select className="min-w-0 flex-1 rounded-lg border bg-white p-2 text-sm" aria-label="Recent conversations" value={conversationId ?? ""} disabled={busy}
+                  onChange={(event) => event.target.value ? void openConversation(event.target.value) : newConversation()}>
+                  <option value="">New chat</option>
+                  {conversations.map((item) => <option key={item.id} value={item.id}>{item.title || "Untitled conversation"} · {new Date(item.updatedAt).toLocaleDateString()}</option>)}
+                </select>
               </div>
-              {chatRecommendations.length > 0 ? (
-                <>
-                  <p className="mt-4 text-sm">
-                    These cards came from this Genie turn’s verified catalogue or delivered-order memory. Prices, restaurant
-                    names, diet, allergens, and simulated ETAs are rendered from backend data. Adding a card does not place an
-                    order.
-                  </p>
-                  <RecommendationGrid
-                    items={visibleOrderingRecommendations(chatRecommendations)}
-                    onAdd={(dishId) => void addDish(dishId)}
-                  />
-                </>
-              ) : null}
+              <div className="message-list">
+                {messages.length === 0 && <div className="welcome-hero"><div className="welcome-copy"><span className="welcome-icon" aria-hidden="true">✦</span><h2>Something delicious awaits.</h2><p>Tell Genie what you’re craving, your budget, and any ingredients to avoid.</p><button type="button" onClick={() => setPage("discover")}>Explore the menu <span aria-hidden="true">→</span></button></div><div className="welcome-photo food-image food-dosa" role="img" aria-label="Illustrative dosa and chutneys"><span>Illustrative image</span></div></div>}
+                {messages.map((message, index) => {
+                  const cards = visibleOrderingRecommendations(message.recommendations ?? []);
+                  const currentTurn = index === messages.length - 1;
+                  return <div key={`${message.role}-${index}`} className="genie-turn">
+                    {message.role === "assistant" && <InlineTrace events={message.trace} hasCards={cards.length > 0} />}
+                    <article className={`message-bubble ${message.role === "user" ? "message-user" : "message-assistant"} ${cards.length > 0 ? "genie-card-bubble" : ""}`}>
+                      {message.role === "assistant" && <span className="message-author"><span aria-hidden="true">✦</span> Genie</span>}
+                      <ChatText content={message.content} compact={message.role === "assistant" && cards.length > 0} />
+                      {message.role === "assistant" && cards.length > 0 && <GenieDishCards items={cards}
+                        busy={busy || !cart} cart={cart} profile={profile} historical={!currentTurn} onSwitch={(item) => void switchRestaurant(item)}
+                        onAdd={(dishId) => void addDish(dishId)} onQuantity={(id, qty) => void updateQuantity(id, qty)} />}
+                    </article>
+                    {message.role === "assistant" && currentTurn && cards.length === 0 && <QuickReplies content={message.content} busy={busy} onReply={(reply) => void sendChat(reply)} />}
+                  </div>;
+                })}
+              </div>
+              {interruptedTrace.length > 0 && <InlineTrace events={interruptedTrace} interrupted />}
               {providerError ? (
                 <p className="mt-4 rounded-2xl border border-[#e7c7b8] bg-[#fff4ee] px-4 py-3 text-sm">
-                  The model provider is unavailable. {providerError} Catalogue search, cart, and checkout still work.
+                  Genie could not finish that request. Review your cart and orders before sending again. You can also browse the catalogue.
+                  <button className="ml-2 underline" onClick={() => setPage("discover")}>Open Discover</button>
                 </p>
               ) : null}
-              {error ? <p className="mt-3 text-[#9b2c2c]">{error}</p> : null}
+              {error ? <p role="alert" className="mt-3 rounded-xl border border-[#efc7ba] bg-white p-3 text-[#9b2c2c]">{error}</p> : null}
+              {chatPhase && <div role="status" className="genie-live-turn">
+                {chatPhase === "Refreshing your cart…" ? <p className="chat-progress"><span className="spinner" />{chatPhase}</p> : <InlineTrace events={tools} live phase={chatPhase} />}
+              </div>}
+              <div ref={chatEnd} />
               <form
-                className="sticky bottom-0 mt-4 flex gap-2 bg-[#FFF9F2] py-3"
+                className="chat-composer"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const next = draft.trim();
-                  if (!next) return;
-                  setDraft("");
+                  if (!next || operation.current) return;
                   void sendChat(next);
                 }}
               >
-                <input
-                  className="flex-1 rounded-xl border border-[#eadfce] bg-white px-3 py-2"
+                <textarea
+                  rows={2}
+                  className="composer-input"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      if (!busy && draft.trim()) event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  aria-label="Message Genie"
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
-                  placeholder="Ask Genie for food"
+                  placeholder="Ask Genie for your next meal…"
                 />
-                <button className="rounded-xl bg-[#20201E] px-4 py-2 text-white" disabled={busy} type="submit">
-                  Send
+                <VoiceInput key={`${conversationId ?? "new"}-${voiceEpoch}`} busy={busy} onUse={(transcript) => setDraft((current) => appendTranscript(current, transcript))} />
+                <button className="send-button" disabled={busy || !draft.trim()} type="submit">
+                  {busy ? "Working…" : "Send ↑"}
                 </button>
               </form>
-              <ToolTracePanel tools={tools} />
             </section>
           ) : null}
 
           {page === "discover" ? (
-            <section className="mt-4">
-              <h1 className="text-3xl font-semibold">Discover food</h1>
-              <p className="mt-2 text-sm">Catalogue search from Smart Basket. These cards are not Genie model recommendations.</p>
+            <section className="discover-page mt-4">
+              <h1 className="page-title">Discover food</h1>
+              <p className="page-description">Find verified dishes and cuisines in {profile?.city ?? "your city"}.</p>
               <form
-                className="mt-4 flex gap-2"
+                className="discover-search"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const form = new FormData(event.currentTarget);
-                  void runDiscover(String(form.get("query") ?? "dosa"));
+                  void runDiscover(String(form.get("query") ?? ""));
                 }}
               >
-                <input className="flex-1 rounded-xl border border-[#eadfce] bg-white px-3 py-2" name="query" defaultValue="dosa" />
+                <input className="min-w-0 flex-1 rounded-xl border border-[#eadfce] bg-white px-3 py-2" name="query" aria-label="Search dishes, cuisines or restaurants" placeholder="Try dosa, Chinese or paneer" value={discoverQuery} onChange={(event) => setDiscoverQuery(event.target.value)} />
                 <button className="rounded-xl bg-[#E85D24] px-4 py-2 text-white" disabled={busy} type="submit">
-                  Search
+                  {discoverLoading ? "Searching…" : "Search"}
                 </button>
               </form>
-              {discoverNote ? <p className="mt-3 text-sm">{discoverNote}</p> : null}
-              <RecommendationGrid
-                items={visibleOrderingRecommendations(discoverResults)}
-                onAdd={(dishId) => void addDish(dishId)}
-              />
+              <div className="discover-category-heading"><h2>Explore by craving</h2><button type="button" className="text-sm underline" disabled={busy} onClick={() => void runDiscover("")}>Browse all</button></div>
+              <div className={`category-grid ${discoverSearched ? "categories-compact" : ""}`}>
+                {FOOD_CATEGORIES.map(([query, category]) => <button key={query} type="button" disabled={busy} aria-pressed={discoverSearched && discoverSubmitted === query} className="category-button" onClick={() => void runDiscover(query)}><span className={`food-image food-${category}`} aria-hidden="true" /><span>{query}</span></button>)}
+              </div>
+              <p className="image-disclaimer">Food images are illustrative. To search a restaurant, enter its full name or use restaurant: followed by its name.</p>
+              {profile && cart && <RequestSettings id="discover-active-filters" profile={profile} cart={cart} busy={busy} onSave={saveRequestSettings} onClearAllergens={() => void updateRequestSettings({ exclude_allergens: [] })} />}
+              {discoverSearched && !discoverLoading && !discoverFailed && discoverSubmitted && <p className="consumer-muted">Results for “{discoverSubmitted}”</p>}
+              {discoverLoading && <div aria-label="Searching the catalogue" role="status"><p className="chat-progress mt-3"><span className="spinner" />Searching the catalogue…</p><div className="loading-grid"><span/><span/></div></div>}
+              {!discoverLoading && !discoverSearched && !visibleDiscover.length && <div className="discover-empty"><h2>Find something you’ll love</h2><p>Search for a dish or choose a category above.</p><button type="button" className="consumer-primary" disabled={busy} onClick={() => void runDiscover("")}>Browse eligible dishes</button></div>}
+              {!discoverLoading && discoverFailed && <div className="recovery-card"><div><h2>Search couldn’t finish</h2><p>Try the search again when connected.</p><button type="button" className="consumer-primary" disabled={busy} onClick={() => void runDiscover(discoverSubmitted)}>Retry search</button></div></div>}
+              {!discoverLoading && !discoverFailed && discoverSearched && !visibleDiscover.length && <DiscoverRecovery
+                query={discoverSubmitted} filters={discoverFilters} alternatives={false}
+                note={discoverNote} budget={budgetRecovery(cart, profile)} busy={busy}
+                onClear={() => void runDiscover("")}
+                onFilters={() => { const details = document.getElementById("discover-active-filters"); if (details instanceof HTMLDetailsElement) { details.open = true; details.scrollIntoView({ block: "nearest" }); } }}
+                onBudget={() => void raiseDiscoverBudget()}
+                onGenie={() => { setPage("chat"); setDraft(discoverSubmitted ? `Find alternatives to "${discoverSubmitted}" within my active filters. Recommendations only.` : "Find other meal options within my active filters."); }} />}
+              {!discoverLoading && visibleDiscover.length > 0 && <div className="results-bar"><span>{visibleDiscover.length} {discoverSubmitted ? "matching dishes shown" : "eligible dishes shown"}</span><label>Sort <select aria-label="Sort shown results" value={discoverSort} onChange={(event) => setDiscoverSort(event.target.value)}><option value="recommended">Recommended</option><option value="price">Price: low to high</option><option value="eta">Fastest ETA</option><option value="rating">Highest rating</option></select></label></div>}
+              <RecommendationGrid items={visibleDiscover} busy={busy || !cart} cart={cart} profile={profile} onSwitch={(item) => void switchRestaurant(item)}
+                onAdd={(dishId) => void addDish(dishId)} onQuantity={(id, quantity) => void updateQuantity(id, quantity)} />
             </section>
           ) : null}
 
           {preview ? (
-            <PreviewCard
+            <div ref={previewAnchor}><PreviewCard
               preview={preview}
               highValueStage={highValueStage}
               busy={busy}
               onConfirm={() => void confirmPreview()}
-              onEdit={() => {
-                setPreview(null);
-                setPendingConfirmation(null);
-                setCartOpen(true);
-              }}
-              onCancel={() => {
-                setPreview(null);
-                setPendingConfirmation(null);
-                setHighValueStage(false);
-              }}
-            />
+              onEdit={() => dismissPreview(true)}
+              onCancel={() => dismissPreview()}
+            /></div>
           ) : null}
           {page !== "chat" && error ? <p className="mt-3 text-[#9b2c2c]">{error}</p> : null}
 
           {page === "orders" ? (
             <section className="mt-4 space-y-4">
-              <h1 className="text-3xl font-semibold">Orders</h1>
-              <p className="text-sm">
-                Simulated tracking uses an authenticated live connection for the selected order. If that connection fails, the page
-                falls back to polling. Delivery and timings are simulated; no real food is being delivered.
-              </p>
-              {trackingMode ? (
-                <p className="text-sm">
-                  Tracking mode: {trackingMode === "sse" ? "live simulated updates" : "polling fallback"}.
-                </p>
-              ) : null}
-              {orders.length === 0 ? <p>No orders yet.</p> : null}
-              {orders.map((order) => (
-                <article key={order.order_id} className="rounded-2xl border border-[#eadfce] bg-white p-4">
-                  <p className="font-semibold">
-                    {order.restaurant.name} · {order.status}
-                  </p>
-                  <p className="text-sm">{order.simulation_note}</p>
-                  <p className="text-sm">
-                    Total {rupees(order.total)} · Simulated ETA {order.delivery_eta_minutes} min
-                  </p>
-                  <ol className="mt-2 text-sm">
-                    {order.history.map((entry) => (
-                      <li key={`${entry.status}-${entry.at}`}>
-                        {entry.status} · {new Date(entry.at).toLocaleTimeString()}
-                      </li>
-                    ))}
-                  </ol>
-                  <button className="mt-3 text-sm underline" onClick={() => setActiveOrderId(order.order_id)}>
-                    Track this order
-                  </button>
-                  {["PLACED", "ACCEPTED"].includes(order.status) ? (
-                    <button
-                      className="ml-4 text-sm underline"
-                      onClick={() =>
-                        void api(`/api/orders/${order.order_id}/cancel`, { method: "POST", body: "{}" }).then(() => refreshWorkspace())
-                      }
-                    >
-                      Cancel
-                    </button>
-                  ) : null}
-                </article>
-              ))}
-              {activeOrder ? <p className="text-sm">Watching {activeOrder.order_id}.</p> : null}
+              <div className="consumer-page-heading"><div><h1 className="page-title">Your orders</h1><p className="page-description">Follow your meal from kitchen to doorstep.</p></div>
+                <span className="simulation-pill"><span aria-hidden="true">●</span> {trackingMode === "sse" ? "Live simulation · Connected" : trackingMode === "polling" ? "Simulation · Polling fallback" : activeOrderId ? "Simulation · Connecting…" : "Simulated orders"}</span></div>
+              <details className="consumer-details"><summary>About simulated tracking</summary><p>Delivery and timings are simulated; no real food is delivered. Live tracking uses an authenticated connection and falls back to polling when needed.</p></details>
+              {orders.length === 0 ? <div className="discover-empty"><h2>No orders yet</h2><p>Find your next meal and confirm a simulated order to track it here.</p><button className="consumer-primary" onClick={() => setPage("discover")}>Explore food</button></div> : null}
+              {orders.map((order) => <OrderCard key={order.order_id} order={order} tracking={activeOrderId === order.order_id} busy={busy} cart={cart}
+                onTrack={() => setActiveOrderId(order.order_id)} onCancel={() => void cancelOrder(order.order_id)} onReorder={() => void reorder(order)} />)}
             </section>
           ) : null}
 
           {page === "profile" && profile ? (
-            <section className="mt-4 max-w-xl space-y-3">
-              <h1 className="text-3xl font-semibold">Profile</h1>
-              <p>{profile.email}</p>
-              <p>
-                {profile.diet} · {profile.city} · Budget {rupees(profile.budget)}
-              </p>
-              <p>{profile.address}</p>
-              <p>Allergens: {profile.allergens.join(", ") || "none saved"}</p>
-              <p className="text-sm">Session token: {maskToken(token)}</p>
-              <div className="rounded-2xl border border-[#eadfce] bg-white p-4">
-                <h2 className="text-xl font-semibold">Preference memory</h2>
-                <p className="mt-2 text-sm">
-                  {memory?.data_used ??
-                    "Preference memory uses only this account’s delivered simulated orders. It never places an order."}
-                </p>
-                <p className="mt-2 text-sm">
-                  Status: {memory?.enabled === false ? "opted out" : "on"} · Delivered orders used:{" "}
-                  {memory?.completed_order_count ?? 0}
-                </p>
-                {memory?.suggestions?.length ? (
-                  <ul className="mt-2 list-disc pl-5 text-sm">
-                    {memory.suggestions.map((item) => (
-                      <li key={item.dish_id}>
-                        {item.name} from {item.restaurant_name} · ₹{item.price}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-2 text-sm">No eligible usual-item suggestions yet.</p>
-                )}
-                <div className="mt-3 flex flex-wrap gap-3">
-                  <button
-                    className="rounded-xl border border-[#eadfce] px-4 py-2"
-                    onClick={() =>
-                      void api<PreferenceMemory>("/api/preferences/memory", {
-                        method: "PATCH",
-                        body: JSON.stringify({ enabled: !(memory?.enabled ?? true) }),
-                      }).then((next) => {
-                        setMemory(next);
-                        void refreshWorkspace();
-                      })
-                    }
-                  >
-                    {memory?.enabled === false ? "Turn memory on" : "Opt out of memory"}
-                  </button>
-                  <button
-                    className="rounded-xl border border-[#eadfce] px-4 py-2"
-                    onClick={() =>
-                      void api<PreferenceMemory>("/api/preferences/memory/clear", { method: "POST", body: "{}" }).then(
-                        (next) => {
-                          setMemory(next);
-                          void refreshWorkspace();
-                        },
-                      )
-                    }
-                  >
-                    Clear memory
-                  </button>
-                </div>
-              </div>
-              <button className="rounded-xl border border-[#eadfce] px-4 py-2" onClick={() => void logout()}>
+            <section className="profile-page mt-4 space-y-3">
+              <h1 className="page-title">Your taste profile</h1>
+              <p className="page-description">Make Genie yours. Saved protections apply to every order.</p>
+              <p className="text-sm text-[#64645e]">{profile.email}</p>
+              <form key={JSON.stringify(profile)} onSubmit={saveProfileSettings} className="taste-card space-y-3">
+                <h2>Saved preferences</h2>
+                <label className="block text-sm">Name<input name="display_name" required maxLength={80} defaultValue={profile.display_name} className="settings-input" /></label>
+                <label className="block text-sm">City<select name="city" defaultValue={profile.city} className="settings-input">{CITIES.map((city) => <option key={city}>{city}</option>)}</select></label>
+                <label className="block text-sm">Delivery address<input name="address" required minLength={3} maxLength={200} defaultValue={profile.address} className="settings-input" /></label>
+                <fieldset><legend className="text-sm font-semibold">Saved diet</legend><div className="taste-pills">{DIET_OPTIONS.map(([id, label]) => <label className="taste-pill" key={id}><input type="radio" name="diet" value={id} defaultChecked={profile.diet === id} /><span className="choice-mark" aria-hidden="true" />{label}</label>)}</div></fieldset>
+                <AllergenOptions selected={profile.allergens} label="Saved allergen exclusions" />
+                <p className="consumer-muted">Only listed allergens are checked. Ingredients and cross-contact cannot be guaranteed.</p>
+                <button disabled={busy} className="rounded-xl bg-[#E85D24] px-4 py-2 text-white">Save profile</button>
+              </form>
+              <form key={String(profile.budget)} onSubmit={saveBudget} className="taste-card space-y-2">
+                <h2>Saved budget</h2>
+                <label className="block text-sm">Maximum order total (₹)<input name="saved_budget" type="number" required min="1" max="100000" step="0.01" defaultValue={profile.budget ?? ""} className="settings-input" /></label>
+                <p className="text-xs text-[#64645e]">Increases require separate confirmation. A lower active request limit still applies.</p>
+                <button disabled={busy} className="rounded-xl border border-[#eadfce] px-4 py-2">Update saved budget</button>
+              </form>
+              {cart && <RequestSettings profile={profile} cart={cart} busy={busy} onSave={saveRequestSettings} onClearAllergens={() => void updateRequestSettings({ exclude_allergens: [] })} />}
+              <MemoryVault memory={memory} busy={busy} onToggle={() => void updateMemory()} onClear={() => void updateMemory(true)} />
+              <button className="rounded-xl border border-[#eadfce] px-4 py-2" disabled={busy} onClick={() => void logout()}>
                 Log out
               </button>
             </section>
@@ -914,217 +1225,140 @@ export function App() {
           {page === "evaluation" ? <EvaluationPage /> : null}
         </main>
 
-        <aside className="hidden border-l border-[#eadfce] bg-white p-5 lg:block">
-          <CartPanel
-            cart={cart}
-            receipt={preview?.safety_receipt ?? receipt}
-            busy={busy}
+        {showCartSidebar && <aside className="workspace-cart hidden lg:block" aria-label="Cart sidebar">
+          {error && <p role="alert" className="mb-3 rounded-xl bg-[#fff0e8] p-3 text-sm text-[#9b2c2c]">{error}</p>}
+          <CartPanel cart={cart} receipt={preview?.safety_receipt ?? receipt} busy={busy}
             onQuantity={(id, quantity) => void updateQuantity(id, quantity)}
-            onPreview={() => void previewCart()}
-          />
-        </aside>
+            onPreview={() => void previewCart()} onClose={() => setCartCollapsed(true)} />
+        </aside>}
       </div>
 
-      {cartOpen ? (
-        <div className="fixed inset-0 z-20 bg-black/30 lg:hidden" onClick={() => setCartOpen(false)}>
-          <div className="absolute inset-x-0 bottom-0 max-h-[85vh] overflow-auto rounded-t-3xl bg-white p-5" onClick={(event) => event.stopPropagation()}>
-            <CartPanel
-              cart={cart}
-              receipt={preview?.safety_receipt ?? receipt}
-              busy={busy}
-              onQuantity={(id, quantity) => void updateQuantity(id, quantity)}
-              onPreview={() => void previewCart()}
-            />
-          </div>
-        </div>
-      ) : null}
+      {!showCartSidebar && <button type="button" className="floating-cart" aria-label={`Open cart, ${cart ? cartItemCount(cart) : "unknown"} items, ${money(cart?.total)}`} onClick={openCart}>
+        <span className="floating-cart-icon" aria-hidden="true">▤</span>
+        <span><strong>Your cart</strong><small>{cart ? `${cartItemCount(cart)} items · ${money(cart.total)}` : "Not loaded"}</small></span>
+        <span aria-hidden="true">→</span>
+      </button>}
+
+      {cartOpen && <CartDrawer onClose={() => setCartOpen(false)}>
+        {error && <p role="alert" className="mb-3 rounded-xl bg-[#fff0e8] p-3 text-sm text-[#9b2c2c]">{error}</p>}
+        {notice && <p role="status" className="mb-3 rounded-xl bg-[#e9f4ec] p-3 text-sm">{notice}</p>}
+        <CartPanel cart={cart} receipt={preview?.safety_receipt ?? receipt} busy={busy}
+          onQuantity={(id, quantity) => void updateQuantity(id, quantity)}
+          onPreview={() => { setCartOpen(false); void previewCart(); }}
+          onClose={() => setCartOpen(false)} closeLabel="Close cart" />
+      </CartDrawer>}
     </div>
   );
 }
 
-function RecommendationGrid({ items, onAdd }: { items: Recommendation[]; onAdd: (dishId: string) => void }) {
+function AllergenOptions({ selected, label }: { selected: string[]; label: string }) {
+  return <fieldset className="space-y-2"><legend className="text-sm font-semibold">{label}</legend>
+    <div className="taste-pills">{CANONICAL_ALLERGENS.map((allergen) =>
+      <label key={allergen} className="taste-pill">
+        <input type="checkbox" name="allergens" value={allergen} defaultChecked={selected.includes(allergen)} />
+        <span className="choice-mark" aria-hidden="true" />{ALLERGEN_LABELS[allergen]}
+      </label>)}</div>
+  </fieldset>;
+}
+
+export function RequestSettings({ id, profile, cart, busy, onSave, onClearAllergens }: { id?: string; profile: Profile; cart: Cart; busy: boolean; onSave: (event: FormEvent<HTMLFormElement>) => void; onClearAllergens: () => void }) {
+  const requestAllergens = cart.request_exclude_allergens ?? [];
+  const allergenLabel = (item: string) => ALLERGEN_LABELS[item as Allergen] ?? item;
+  const effectiveAllergens = [...new Set([...profile.allergens, ...requestAllergens])];
+  return <section aria-label="Active ordering filters" className="mt-3 rounded-xl border border-[#eadfce] bg-white p-3 space-y-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="text-sm">Active ordering filters</strong>
+      {!!requestAllergens.length && <button type="button" className="text-xs underline text-[#205943]" disabled={busy} onClick={onClearAllergens}>Clear request exclusions</button>}
+    </div>
+    <div className="flex flex-wrap gap-2 text-sm" aria-label="Effective restrictions">
+      <span className="rounded-md bg-[#e9f4ec] px-2 py-1">{dietLabel(cart.effective_diet ?? profile.diet)}</span>
+      <span className="rounded-md bg-[#e9f4ec] px-2 py-1">{cart.effective_budget == null ? "No budget cap" : `Limit ${rupees(cart.effective_budget)}`}</span>
+      {effectiveAllergens.length ? effectiveAllergens.map((item) => <span key={item} className="rounded-md bg-[#ffebda] px-2 py-1">No {allergenLabel(item)}</span>) : <span className="rounded-md bg-[#f3f3ed] px-2 py-1">No allergen exclusions set</span>}
+    </div>
+    <p className="text-xs text-[#535d54]">Saved: {dietLabel(profile.diet)} · {profile.budget == null ? "No budget cap" : rupees(profile.budget)} · Exclusions: {profile.allergens.map(allergenLabel).join(", ") || "None"}</p>
+    <p className="text-xs text-[#535d54]">Request: {cart.request_diet ? dietLabel(cart.request_diet) : "Saved diet"} · {cart.request_budget == null ? "Saved budget" : rupees(cart.request_budget)} · Exclusions: {requestAllergens.map(allergenLabel).join(", ") || "None"}</p>
+    <details id={id}><summary className="cursor-pointer font-semibold text-sm">Edit active filters</summary>
+    <form key={JSON.stringify([cart.request_diet, cart.request_budget, cart.request_exclude_allergens])} onSubmit={onSave} className="mt-3 space-y-3">
+      <p className="text-xs text-[#64645e]">These filters apply to Chat, Discover and your cart until you change them or finish an order. They cannot override stricter saved preferences.</p>
+      <label className="block text-sm">Request diet<select name="diet" defaultValue={cart.request_diet ?? ""} className="settings-input">
+        <option value="">Use saved diet ({dietLabel(profile.diet)})</option>
+        {DIET_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select></label>
+      <label className="block text-sm">Request budget (₹)<input name="budget" type="number" min="1" max="100000" step="0.01" placeholder="Use saved budget" defaultValue={cart.request_budget ?? ""} className="settings-input" /></label>
+      <AllergenOptions selected={cart.request_exclude_allergens ?? []} label="Additional allergen exclusions" />
+      <p className="text-xs text-[#64645e]">Saved exclusions can only be edited in Profile. Only listed allergens are checked; cross-contact is not verified.</p>
+      <button disabled={busy} type="submit" className="rounded-xl bg-[#E85D24] px-4 py-2 text-white text-sm">Apply filters</button>
+    </form>
+    </details>
+  </section>;
+}
+
+function ChatText({ content, compact }: { content: string; compact: boolean }) {
+  // Keep the complete grounded response in history; avoid duplicating the
+  // same catalogue facts when structured cards are already visible.
+  if (compact && content.startsWith("These suggestions come from your delivered order history")) {
+    return <p>From your delivered orders, rechecked against your active restrictions. Choose a dish if you’d like to add it; nothing is ordered without a fresh preview and your approval.</p>;
+  }
+  if (compact && content.startsWith("Verified catalogue options.")) {
+    const intro = content.split("\n")[1];
+    return <p>{intro && !intro.startsWith("- ") ? intro : "I found these menu options matching your request."}</p>;
+  }
+  const formatted = <div className="chat-text">{content.split("\n").map((line, index) =>
+    line.startsWith("- ") ? <p className="chat-list-line" key={index}>• {line.slice(2)}</p> : <p key={index}>{line || "\u00a0"}</p>
+  )}</div>;
+  if (content.startsWith("Verified catalogue options.")) {
+    const options = content.split("\n").filter((line) => line.startsWith("- "));
+    return <div className="space-y-3">
+      <p className="font-medium">Earlier catalogue results</p>
+      <p className="text-xs text-[#5e665f]">Saved prices and simulated ETAs from this turn. Ask Genie for fresh options to order.</p>
+      <div className="space-y-2">{options.map((line, index) => {
+        const match = line.match(/^- (\S+) (.+?) from (.+?): (₹[\d.]+), (.+), simulated ETA (\d+) min$/);
+        return match ? <div key={index} className="legacy-dish">
+          <div className="flex justify-between gap-2"><strong>{match[2]}</strong><strong>{match[4]}</strong></div>
+          <p className="text-xs">{match[3]} · {match[6]} min · simulated</p>
+          <p className="text-xs">{(match[5] ?? "").replaceAll("_", " ")}</p>
+        </div> : <p key={index}>{line.slice(2)}</p>;
+      })}</div>
+      {!options.length && formatted}
+    </div>;
+  }
+  return formatted;
+}
+
+function RecommendationGrid({ items, onAdd, onQuantity, onSwitch, busy, cart, profile }: {
+  items: Recommendation[]; onSwitch: (item: Recommendation) => void; onAdd: (dishId: string) => void; onQuantity: (id: string, quantity: number) => void; busy: boolean; cart: Cart | null; profile: Profile | null;
+}) {
   const visible = visibleOrderingRecommendations(items);
-  if (visible.length === 0) return null;
+  if (!visible.length) return null;
   return (
-    <div className="mt-4 grid gap-3 md:grid-cols-2">
-      {visible.map((item) => (
-        <article key={item.dish_id} className="rounded-2xl border border-[#eadfce] bg-white p-4">
-          <p className="text-xs uppercase tracking-[0.16em] text-[#E85D24]">{item.restaurant_name}</p>
-          <h2 className="text-xl font-semibold">{item.name}</h2>
-          <p className="text-sm">
-            {rupees(item.price)} · {item.rating} · {item.veg_type}
-            {item.jain_friendly ? " · Jain-friendly" : ""} · spice {item.spice_level}
-          </p>
-          <p className="text-sm">Allergens: {item.allergens.join(", ") || "none listed"}</p>
-          <p className="text-sm">Simulated ETA {item.delivery_eta_minutes} min</p>
-          <p className="mt-2 text-sm">{item.explanation}</p>
-          <button className="mt-3 rounded-xl bg-[#28785A] px-3 py-2 text-white" onClick={() => onAdd(item.dish_id)}>
-            Add to cart
-          </button>
-        </article>
-      ))}
-    </div>
-  );
-}
-
-function CartPanel({
-  cart,
-  receipt,
-  busy,
-  onQuantity,
-  onPreview,
-}: {
-  cart: Cart | null;
-  receipt: SafetyReceipt | null;
-  busy: boolean;
-  onQuantity: (id: string, quantity: number) => void;
-  onPreview: () => void;
-}) {
-  return (
-    <div className="space-y-4">
-      <h2 className="text-xl font-semibold">Live cart</h2>
-      {!cart || cart.items.length === 0 ? <p className="text-sm">Your cart is empty.</p> : null}
-      {cart?.restaurant ? (
-        <p className="text-sm">
-          {cart.restaurant.name} · {cart.restaurant.is_open ? "open" : "closed"}
-        </p>
-      ) : null}
-      {cart?.items.map((item) => (
-        <div key={item.id} className="rounded-xl bg-[#FFF9F2] p-3 text-sm">
-          <p className="font-semibold">{item.name}</p>
-          <p>
-            {rupees(item.unit_price)} · {rupees(item.line_total)}
-          </p>
-          <div className="mt-2 flex items-center gap-2">
-            <button className="rounded-lg border px-2" onClick={() => onQuantity(item.id, item.quantity - 1)}>
-              −
-            </button>
-            <span>{item.quantity}</span>
-            <button className="rounded-lg border px-2" onClick={() => onQuantity(item.id, item.quantity + 1)}>
-              +
-            </button>
-            <button className="ml-auto underline" onClick={() => onQuantity(item.id, 0)}>
-              Remove
-            </button>
+    <div className="recommendation-grid">
+      {visible.map((item) => {
+        const inCart = cart?.items.find((row) => row.dish_id === item.dish_id);
+        const blocked = cardAddBlock(item, cart, profile);
+        const switching = blocked === "Your cart is from another restaurant.";
+        const switchBlock = switching ? cardSwitchBlock(item, cart, profile) : null;
+        const category = foodCategory(item.name);
+        return <article key={item.dish_id} className="dish-card discover-dish">
+          {category ? <div className={`dish-photo food-image food-${category}`} role="img" aria-label={`Illustrative ${category} image`}><span>Illustrative</span></div> : <div className="discover-photo-placeholder"><span aria-hidden="true">♨</span><small>No photo available</small></div>}
+          <div className="flex items-start justify-between gap-2">
+            <p className="restaurant-label">{item.restaurant_name}</p>
+            <span className="rating">★ {item.rating}</span>
           </div>
-        </div>
-      ))}
-      <p className="text-sm">Subtotal {rupees(cart?.subtotal)}</p>
-      <p className="text-sm">Fees {rupees(cart?.fees)}</p>
-      <p className="font-semibold">Total {rupees(cart?.total)}</p>
-      {cart?.delivery_eta_minutes ? (
-        <p className="text-sm">
-          Simulated ETA {cart.delivery_eta_minutes} min from cart preparation time and the documented travel formula.
-        </p>
-      ) : null}
-      <p className="text-sm">
-        Saved budget {rupees(cart?.budget)}
-        {cart?.request_budget != null ? ` · Request budget ${rupees(cart.request_budget)}` : ""}
-        {" · "}
-        {cart?.budget_ok ? "within the stricter applicable budget" : "over the stricter applicable budget"}
-      </p>
-      {cart?.request_exclude_allergens && cart.request_exclude_allergens.length > 0 ? (
-        <p className="text-sm">Active request allergen exclusions: {cart.request_exclude_allergens.join(", ")}</p>
-      ) : null}
-      <button className="w-full rounded-xl bg-[#E85D24] px-4 py-2 text-white" disabled={busy || !cart?.items.length} onClick={onPreview}>
-        Preview order
-      </button>
-      <SafetyReceiptPanel receipt={receipt} />
+          <h3 className="text-lg font-semibold leading-snug">{item.name}</h3>
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            <span className="genie-diet"><span className={`diet-mark diet-${item.veg_type}`} aria-hidden="true" />{item.veg_type === "veg" ? "Veg" : item.veg_type === "egg" ? "Egg" : "Non-veg"}</span>
+            {item.jain_friendly && <span className="dish-tag">Jain-friendly</span>}
+            <span className="dish-tag">Spice {item.spice_level}/5</span>
+          </div>
+          <p className="text-xs text-[#5e665f]">Listed allergens: {item.allergens.map((allergen) => allergen.replaceAll("_", " ")).join(", ") || "none listed"}</p>
+          <div className="mt-auto flex items-center justify-between gap-2 border-t border-[#eee9df] pt-3">
+            <div><p className="text-lg font-semibold">{rupees(item.price)}</p><p className="text-xs text-[#5e665f]">{item.delivery_eta_minutes} min · simulated</p></div>
+            {inCart ? <div className="genie-stepper"><button type="button" disabled={busy} aria-label={`Remove one ${item.name}`} onClick={() => onQuantity(inCart.id, inCart.quantity - 1)}>−</button><span>{inCart.quantity}</span><button type="button" disabled={busy || Boolean(blocked) || inCart.quantity >= 20} aria-label={`Add one ${item.name}`} onClick={() => onQuantity(inCart.id, inCart.quantity + 1)}>+</button></div> : switching && !switchBlock ? <button type="button" className="genie-add" disabled={busy} onClick={() => onSwitch(item)}>Switch cart</button> : <button type="button" className="genie-add" disabled={busy || Boolean(blocked)} onClick={() => onAdd(item.dish_id)}>+ Add</button>}
+          </div>
+          {blocked && <p className="text-xs text-[#8a4b25]">{switching ? switchBlock ?? "Different restaurant · replaces your current cart after confirmation." : blocked}</p>}
+        </article>;
+      })}
     </div>
-  );
-}
-
-function SafetyReceiptPanel({ receipt }: { receipt: SafetyReceipt | null }) {
-  return (
-    <details className="rounded-2xl border border-[#eadfce] p-3" open>
-      <summary className="cursor-pointer font-semibold">Safety Receipt</summary>
-      {!receipt ? <p className="mt-2 text-sm">Checks appear after the cart is loaded from the server.</p> : null}
-      <ul className="mt-3 space-y-2 text-sm">
-        {receipt?.checks.map((check) => (
-          <li key={check.id}>
-            <span className={check.status === "passed" ? "text-[#28785A]" : check.status === "failed" ? "text-[#9b2c2c]" : ""}>
-              {check.label}: {check.status.replace("_", " ")}
-            </span>
-            <p>{check.detail}</p>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-function PreviewCard({
-  preview,
-  highValueStage,
-  busy,
-  onConfirm,
-  onEdit,
-  onCancel,
-}: {
-  preview: Preview;
-  highValueStage: boolean;
-  busy: boolean;
-  onConfirm: () => void;
-  onEdit: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <section className="mt-4 rounded-2xl border border-[#eadfce] bg-white p-4">
-      <h2 className="text-xl font-semibold">Order preview</h2>
-      <p className="text-sm">
-        {preview.restaurant?.name} · {rupees(preview.total)} · Simulated ETA {preview.delivery_eta_minutes ?? "—"} min
-      </p>
-      <p className="text-sm">
-        Delivery to {preview.address?.address}, {preview.address?.city}. This ETA uses the same saved address and travel
-        formula as chat recommendations.
-      </p>
-      <ul className="mt-2 text-sm">
-        {preview.items.map((item) => (
-          <li key={item.dish_id}>
-            {item.quantity} × {item.name} · {rupees(item.line_total)}
-          </li>
-        ))}
-      </ul>
-      {preview.requires_additional_confirmation || highValueStage ? (
-        <p className="mt-3 rounded-xl bg-[#fff4ee] px-3 py-2 text-sm">
-          {preview.high_value_warning ?? "This order is above ₹2,000 and needs a second confirmation."}
-        </p>
-      ) : null}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button className="rounded-xl bg-[#E85D24] px-4 py-2 text-white" disabled={busy} onClick={onConfirm}>
-          {highValueStage ? "Confirm high-value order" : "Confirm order"}
-        </button>
-        <button className="rounded-xl border px-4 py-2" onClick={onEdit}>
-          Edit cart
-        </button>
-        <button className="rounded-xl border px-4 py-2" onClick={onCancel}>
-          Cancel preview
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function ToolTracePanel({ tools }: { tools: ToolTrace[] }) {
-  return (
-    <details className="mt-4 rounded-2xl border border-[#eadfce] bg-white p-4">
-      <summary className="cursor-pointer font-semibold">Tool-call trace</summary>
-      {tools.length === 0 ? <p className="mt-2 text-sm">No tools have run in this conversation.</p> : null}
-      <ul className="mt-3 space-y-3 text-sm">
-        {tools.map((tool, index) => (
-          <li key={`${tool.name}-${index}`}>
-            <p className="font-semibold">
-              {tool.name} · {tool.status}
-              {tool.duration_ms !== undefined ? ` · ${tool.duration_ms}ms` : ""}
-            </p>
-            <p>{tool.summary}</p>
-            {tool.input_summary ? <p>Input: {tool.input_summary}</p> : null}
-            {tool.result_summary ? <p>Result: {tool.result_summary}</p> : null}
-            {tool.error ? <p>Error: {tool.error}</p> : null}
-          </li>
-        ))}
-      </ul>
-    </details>
   );
 }
 
@@ -1197,13 +1431,23 @@ function ConnectPage({ health, token }: { health: HealthResponse | null; token: 
 }
 
 function CopyRow({ label, value }: { label: string; value: string }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Could not copy. Select the text above.");
+    }
+  }
   return (
     <div className="rounded-2xl border border-[#eadfce] bg-white p-3">
       <p className="text-sm font-semibold">{label}</p>
       <code className="mt-1 block overflow-auto text-xs">{value}</code>
-      <button className="mt-2 text-sm underline" onClick={() => void navigator.clipboard.writeText(value)}>
+      <button className="mt-2 text-sm underline" onClick={() => void copy()}>
         Copy
       </button>
+      {copyStatus && <span className="ml-2 text-xs" role="status">{copyStatus}</span>}
     </div>
   );
 }

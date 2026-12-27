@@ -1,10 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { rupeesToPaise, type Diet } from "@twiggy/shared";
 import { carts, type Database } from "@twiggy/database";
 import { createId } from "../auth/crypto.js";
 import type { GuardProfile } from "../guardrails/guard.js";
 import type { ConversationConstraints } from "../genie/state.js";
-import { parseLiftedAllergens, parseRequestBudgetRaise } from "../genie/language.js";
+import { isRequestBudgetReset, parseRequestDietChange, parseLiftedAllergens, parseRequestBudgetRaise } from "../genie/language.js";
+import type { z } from "zod";
+import type { requestConstraintsPatchSchema } from "@twiggy/contracts";
+import { AppError } from "../errors.js";
 import { invalidateUserConfirmations } from "./confirmations.js";
 
 export type CartRequestConstraints = {
@@ -97,12 +100,14 @@ function mergeCartRequestConstraints(
   };
 }
 
-function applyExplicitRelaxation(constraints: CartRequestConstraints, message: string): CartRequestConstraints {
+export function applyExplicitRelaxation(constraints: CartRequestConstraints, message: string): CartRequestConstraints {
   const raisedBudget = parseRequestBudgetRaise(message);
   const lifted = parseLiftedAllergens(message);
+  const diet = parseRequestDietChange(message);
   return {
     ...constraints,
-    requestBudgetPaise: raisedBudget === undefined ? constraints.requestBudgetPaise : rupeesToPaise(raisedBudget),
+    requestBudgetPaise: isRequestBudgetReset(message) ? null : raisedBudget === undefined ? constraints.requestBudgetPaise : rupeesToPaise(raisedBudget),
+    requestDiet: diet === undefined ? constraints.requestDiet : diet,
     requestExcludeAllergens: constraints.requestExcludeAllergens.filter(
       (allergen) => !lifted.includes(allergen as (typeof lifted)[number]),
     ),
@@ -149,7 +154,8 @@ export async function syncCartRequestConstraints(
   };
   const hasApplicable =
     incoming.requestBudgetPaise !== null || incoming.requestExcludeAllergens.length > 0 || incoming.requestDiet !== null;
-  const relaxing = parseRequestBudgetRaise(message) !== undefined || parseLiftedAllergens(message).length > 0;
+  const relaxing = parseRequestBudgetRaise(message) !== undefined || parseLiftedAllergens(message).length > 0 ||
+    parseRequestDietChange(message) !== undefined || isRequestBudgetReset(message);
   if (!hasApplicable && !relaxing && current.activeConversationId !== conversationId) {
     return current;
   }
@@ -161,7 +167,31 @@ export async function syncCartRequestConstraints(
   if (sameConstraints(current, next)) {
     return current;
   }
-  await db
+  await persistConstraints(db, userId, cart, next);
+  return next;
+}
+
+type RequestPatch = z.infer<typeof requestConstraintsPatchSchema>;
+
+export function applyRequestConstraintsPatch(current: CartRequestConstraints, patch: RequestPatch): CartRequestConstraints {
+  return {
+    ...current,
+    requestDiet: patch.diet === undefined ? current.requestDiet : patch.diet,
+    requestBudgetPaise: patch.budget === undefined ? current.requestBudgetPaise : patch.budget === null ? null : rupeesToPaise(patch.budget),
+    requestExcludeAllergens: patch.exclude_allergens === undefined ? current.requestExcludeAllergens : [...new Set(patch.exclude_allergens)],
+  };
+}
+
+export async function updateRequestConstraints(db: Database, userId: string, patch: RequestPatch) {
+  const cart = await getOrCreateCartRow(db, userId);
+  if (cart.version !== patch.version) throw new AppError(409, "CART_VERSION_MISMATCH", "Your cart changed. Refresh before editing request filters.");
+  const current = cartRequestConstraintsFromRow(cart);
+  const next = applyRequestConstraintsPatch(current, patch);
+  if (!sameConstraints(current, next)) await persistConstraints(db, userId, cart, next);
+}
+
+async function persistConstraints(db: Database, userId: string, cart: { id: string; version: number }, next: CartRequestConstraints) {
+  const updated = await db
     .update(carts)
     .set({
       requestBudgetPaise: next.requestBudgetPaise,
@@ -171,9 +201,10 @@ export async function syncCartRequestConstraints(
       version: cart.version + 1,
       updatedAt: new Date(),
     })
-    .where(eq(carts.id, cart.id));
+    .where(and(eq(carts.id, cart.id), eq(carts.version, cart.version)))
+    .returning({ id: carts.id });
+  if (!updated.length) throw new AppError(409, "CART_VERSION_MISMATCH", "Your cart changed. Refresh before editing request filters.");
   await invalidateUserConfirmations(db, userId);
-  return next;
 }
 
 export async function clearCartRequestConstraints(db: Database, userId: string): Promise<void> {

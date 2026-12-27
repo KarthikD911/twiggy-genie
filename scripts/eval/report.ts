@@ -1,6 +1,25 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { CaseResult } from "./types.js";
+import type { CaseResult, UsageView } from "./types.js";
+
+function completeUsage(usage: UsageView | "unavailable" | null): usage is Required<UsageView> {
+  return !!usage && usage !== "unavailable" && [usage.prompt_tokens, usage.completion_tokens, usage.total_tokens].every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0);
+}
+
+export function mergeUsage(turns: Array<UsageView | null>): UsageView | "unavailable" {
+  if (!turns.length || !turns.every(completeUsage)) return "unavailable";
+  return turns.reduce((sum, usage) => ({
+    prompt_tokens: sum.prompt_tokens + usage.prompt_tokens,
+    completion_tokens: sum.completion_tokens + usage.completion_tokens,
+    total_tokens: sum.total_tokens + usage.total_tokens,
+  }), { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
+}
+
+export function estimateCost(usage: UsageView | "unavailable", provider: string | null, model: string | null): number | "unavailable" {
+  // Historical estimation assumptions, not a provider billing quote.
+  if (!completeUsage(usage) || provider !== "gemini" || model !== "gemini-3.5-flash-lite") return "unavailable";
+  return (usage.prompt_tokens * 0.3 + usage.completion_tokens * 2.5) / 1_000_000;
+}
 
 function percentile(values: number[], p: number): number | null {
   if (values.length === 0) return null;
@@ -29,9 +48,9 @@ export function buildMetrics(results: CaseResult[], selectedCount = results.leng
   const notRun =
     results.filter((result) => result.outcome === "not_run").length + Math.max(0, selectedCount - results.length);
   const usageSource = completed.length > 0 ? completed : results.filter((result) => result.outcome !== "not_run");
-  const usageAvailable = usageSource.length > 0 && usageSource.every((result) => result.usage !== "unavailable");
+  const usageAvailable = usageSource.length > 0 && usageSource.every((result) => completeUsage(result.usage));
   const costAvailable =
-    usageSource.length > 0 && usageSource.every((result) => result.estimated_cost_usd !== "unavailable");
+    usageSource.length > 0 && usageSource.every((result) => typeof result.estimated_cost_usd === "number" && Number.isFinite(result.estimated_cost_usd) && result.estimated_cost_usd >= 0);
   return {
     full_case_count: selectedCount,
     total: selectedCount,

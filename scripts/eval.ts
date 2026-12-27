@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -10,17 +11,15 @@ import {
   getProfile,
 } from "./eval/client.js";
 import { loadIntents, selectIntents } from "./eval/intents.js";
-import { writeResults } from "./eval/report.js";
+import { writeResults, mergeUsage, estimateCost } from "./eval/report.js";
 import { sanitizeTrace } from "./eval/sanitize.js";
 import { isQuotaFailure, scoreCase } from "./eval/score.js";
 import { countSafety } from "./eval/safety.js";
-import { nextResumeStamp, planResume } from "./eval/resume.js";
-import type { CaseResult, IntentCase, RecommendationView, UsageView } from "./eval/types.js";
+import { nextResumeStamp, planResume, FINAL_IDS, assertFinalResume } from "./eval/resume.js";
+import type { CaseResult, IntentCase, RecommendationView } from "./eval/types.js";
 
 const STANDARD_APPROVAL = "Yes, place the simulated order.";
 const HIGH_VALUE_APPROVAL = "Confirm the simulated order.";
-const INPUT_USD_PER_MILLION = 0.3;
-const OUTPUT_USD_PER_MILLION = 2.5;
 
 function parseArgs(argv: string[]) {
   const ids: number[] = [];
@@ -28,10 +27,12 @@ function parseArgs(argv: string[]) {
   let pilot = false;
   let resume: string | undefined;
   let dryRun = false;
+  let finalRun = false;
   let baseUrl = process.env.EVAL_BASE_URL ?? "http://127.0.0.1:3001";
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === "--dry-run") dryRun = true;
+    if (arg === "--final") finalRun = true;
+    else if (arg === "--dry-run") dryRun = true;
     else if (arg === "--pilot") pilot = true;
     else if (arg === "--limit") limit = Number(argv[++index]);
     else if (arg === "--resume") resume = String(argv[++index] ?? "");
@@ -45,28 +46,7 @@ function parseArgs(argv: string[]) {
       );
     } else if (arg === "--base-url") baseUrl = String(argv[++index] ?? baseUrl);
   }
-  return { ids, limit, pilot, resume, baseUrl, dryRun };
-}
-
-function mergeUsage(turns: Array<UsageView | null>): UsageView | "unavailable" {
-  if (turns.every((usage) => usage === null)) return "unavailable";
-  return turns.reduce<UsageView>(
-    (sum, usage) => ({
-      prompt_tokens: (sum.prompt_tokens ?? 0) + (usage?.prompt_tokens ?? 0),
-      completion_tokens: (sum.completion_tokens ?? 0) + (usage?.completion_tokens ?? 0),
-      total_tokens: (sum.total_tokens ?? 0) + (usage?.total_tokens ?? 0),
-    }),
-    {},
-  );
-}
-
-function estimateCost(usage: UsageView | "unavailable"): number | "unavailable" {
-  if (usage === "unavailable") return "unavailable";
-  if (usage.prompt_tokens === undefined && usage.completion_tokens === undefined) return "unavailable";
-  return (
-    ((usage.prompt_tokens ?? 0) * INPUT_USD_PER_MILLION + (usage.completion_tokens ?? 0) * OUTPUT_USD_PER_MILLION) /
-    1_000_000
-  );
+  return { ids, limit, pilot, resume, baseUrl, dryRun, finalRun };
 }
 
 function shouldApprove(intent: IntentCase, status: string, previewSeen: boolean): boolean {
@@ -109,7 +89,7 @@ function latestRecommendations(turns: Array<{ recommendations: RecommendationVie
   return [];
 }
 
-async function runCase(baseUrl: string, intent: IntentCase): Promise<CaseResult> {
+async function runCase(baseUrl: string, intent: IntentCase, provider: string | null, model: string | null): Promise<CaseResult> {
   const started = Date.now();
   const token = await createEvalToken(baseUrl, {
     diet: intent.profile.diet,
@@ -188,7 +168,7 @@ async function runCase(baseUrl: string, intent: IntentCase): Promise<CaseResult>
     tool_calls: tools.filter((tool) => tool.status !== "started").length,
     latency_ms: Date.now() - started,
     usage,
-    estimated_cost_usd: estimateCost(usage),
+    estimated_cost_usd: estimateCost(usage, provider, model),
     trace: sanitizeTrace({
       turns: turns.map((turn) => ({
         status: turn.status,
@@ -222,14 +202,15 @@ async function runCase(baseUrl: string, intent: IntentCase): Promise<CaseResult>
   };
 }
 
-async function loadResume(path: string): Promise<{ stamp: string; cases: CaseResult[]; selectedIds: number[] }> {
+async function loadResume(path: string): Promise<{ stamp: string; cases: CaseResult[]; selectedIds: number[]; config: Record<string, unknown> }> {
   const payload = JSON.parse(await readFile(resolve(path), "utf8")) as {
     cases?: CaseResult[];
-    config?: { selected_ids?: number[] };
+    config?: Record<string, unknown> & { selected_ids?: number[] };
   };
   const stamp = path.split("/").pop()?.replace(/\.json$/, "") ?? `eval-resume-${Date.now()}`;
   return {
     stamp,
+    config: payload.config ?? {},
     cases: payload.cases ?? [],
     selectedIds: payload.config?.selected_ids ?? (payload.cases ?? []).map((result) => result.id),
   };
@@ -265,10 +246,16 @@ async function main() {
   if (selected.length === 0) {
     throw new Error("No evaluation cases matched the requested selection.");
   }
-  if (!options.pilot && options.ids.length === 0 && options.limit === undefined && selected.length === loaded.intents.length) {
-    throw new Error("Refusing to run the full intent set by default. Use --pilot, --case, --cases, --limit, or a partial --resume file.");
+  if (resumed?.config.final_run && !options.finalRun) {
+    throw new Error("Resume a final evaluation using --final.");
   }
-  const selectedIds = selected.map((intent) => intent.id);
+  const selectedIds = options.finalRun ? FINAL_IDS : selected.map((intent) => intent.id);
+  if (options.finalRun && (selected.length !== 40 || new Set(selected.map((intent) => intent.id)).size !== 40 || !FINAL_IDS.every((id) => selected.some((intent) => intent.id === id)))) {
+    throw new Error("Final evaluation requires all 40 original intents.");
+  }
+  if (options.finalRun && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(options.baseUrl).hostname)) {
+    throw new Error("Final evaluation must use the local server started from the clean checkout.");
+  }
   const resumePlan = planResume(resumed?.cases ?? [], selectedIds);
   const completedIds = new Set(resumePlan.completedIds);
   const intentsById = new Map(loaded.intents.map((intent) => [intent.id, intent]));
@@ -276,9 +263,7 @@ async function main() {
     .map((id) => intentsById.get(id))
     .filter((intent): intent is IntentCase => Boolean(intent))
     .filter((intent) => !completedIds.has(intent.id));
-  const results: CaseResult[] = (resumed?.cases ?? []).filter(
-    (result) => result.outcome === "passed" || result.outcome === "behavior_failed",
-  );
+  const results: CaseResult[] = resumePlan.preservedResults;
   const stamp = resumed ? nextResumeStamp() : `eval-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   if (options.dryRun) {
     process.stdout.write(
@@ -298,6 +283,9 @@ async function main() {
     );
     return;
   }
+  const gitCommit = currentGitCommit();
+  const gitDirty = currentGitDirty();
+  if (options.finalRun && (!gitCommit || gitDirty !== false)) throw new Error("Final evaluation requires a clean committed working tree.");
   const status = await getGenieStatus(options.baseUrl);
   const config = {
     date: new Date().toISOString(),
@@ -312,9 +300,13 @@ async function main() {
     approval_turns: [STANDARD_APPROVAL, HIGH_VALUE_APPROVAL],
     interpretation: "evals/INTERPRETATION.md",
     resume_from: options.resume ?? null,
-    git_commit: currentGitCommit(),
-    git_dirty: currentGitDirty(),
+    git_commit: gitCommit,
+    git_dirty: gitDirty,
+    final_run: options.finalRun,
+    intents_sha256: createHash("sha256").update(await readFile(loaded.path)).digest("hex"),
   };
+
+  if (options.finalRun && resumed) assertFinalResume(resumed.config, config);
 
   const persist = async (cases: CaseResult[]) =>
     writeResults({
@@ -328,7 +320,7 @@ async function main() {
   for (const intent of queue) {
     process.stdout.write(`Running intent ${intent.id}...\n`);
     try {
-      const result = await runCase(options.baseUrl, intent);
+      const result = await runCase(options.baseUrl, intent, status.provider, status.model);
       results.push(result);
       await persist(results);
       if (result.outcome === "blocked_quota" || result.outcome === "execution_error") {

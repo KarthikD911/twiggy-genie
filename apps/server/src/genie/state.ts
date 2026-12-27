@@ -14,6 +14,8 @@ export type ConversationStatus =
 export type ConversationConstraints = {
   query?: string;
   cuisine?: string;
+  mealKind?: "main";
+  comfort?: boolean;
   maxBudgetRupees?: number;
   maxEtaMinutes?: number;
   spicePreference?: number;
@@ -21,7 +23,8 @@ export type ConversationConstraints = {
   quantity?: number;
   excludeAllergens?: string[];
   preferFast?: boolean;
-  dietHint?: "veg";
+  preferCheap?: boolean;
+  dietHint?: "veg" | "jain" | "eggetarian";
 };
 
 export type PendingPreview = {
@@ -43,6 +46,8 @@ export type ConversationState = {
   previewApproved: boolean;
   highValueApproved: boolean;
   requiresFreshPreview?: boolean;
+  shownRecommendationIds?: string[];
+  restaurantScopedSearch?: boolean;
 };
 
 export function emptyConversationState(): ConversationState {

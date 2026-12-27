@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import type { ShowcaseSummary } from "./showcase.js";
 
 export const DEFAULT_COMBINED_ARTIFACT = "evals/results/eval-combined-2026-12-24T23-35-10-015Z.json";
@@ -19,6 +19,11 @@ type CombinedCase = {
 
 type CombinedArtifact = {
   config?: {
+    final_run?: boolean;
+    git_commit?: string;
+    git_dirty?: boolean;
+    selected_ids?: number[];
+    intents_sha256?: string;
     sources?: Array<{
       git_commit?: string;
       git_dirty?: boolean;
@@ -34,8 +39,8 @@ type CombinedArtifact = {
     constraint_violation_count?: number;
     average_tool_calls?: number;
     average_latency_ms?: number;
-    token_usage?: string;
-    estimated_cost_usd?: string;
+    token_usage?: string | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    estimated_cost_usd?: string | number;
   };
   cases?: CombinedCase[];
 };
@@ -71,8 +76,8 @@ export const LATER_CHECKS: NonNullable<ShowcaseSummary["later_checks"]> = [
   },
 ];
 
-function unavailable(value: string | undefined): string {
-  return value && value !== "unavailable" ? value : "unavailable";
+function unavailable(value: unknown): string {
+  return typeof value === "string" && value !== "unavailable" ? value : "unavailable";
 }
 
 function assertSafe(summary: ShowcaseSummary): void {
@@ -172,11 +177,77 @@ export function sanitizeCombinedArtifact(artifact: CombinedArtifact, sourcePath 
   return summary;
 }
 
+// A final report is published only when all original cases have completed on
+// the recorded clean evaluator revision. Never copy private intent/trace text.
+export function sanitizeFinalArtifact(artifact: CombinedArtifact, sourcePath: string): ShowcaseSummary {
+  const { config, metrics } = artifact;
+  const cases = [...(artifact.cases ?? [])].sort((a, b) => a.id - b.id);
+  const validNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+  const fullIds = (ids: number[]) => ids.length === 40 && new Set(ids).size === 40 && ids.every((id) => Number.isInteger(id) && id >= 1 && id <= 40);
+  if (!config?.final_run || config.git_dirty !== false || !/^[a-f0-9]{40}$/.test(config.git_commit ?? "") ||
+      !/^[a-f0-9]{64}$/.test(config.intents_sha256 ?? "") || !fullIds(config.selected_ids ?? []) ||
+      !fullIds(cases.map((item) => item.id)) || !cases.every((item) =>
+        ["passed", "behavior_failed"].includes(item.outcome) && validNumber(item.tool_calls) && validNumber(item.latency_ms))) {
+    throw new Error("Final showcase requires 40 unique completed cases and a clean final-run revision.");
+  }
+  const passed = cases.filter((item) => item.outcome === "passed").length;
+  if (!metrics || metrics.completed !== 40 || metrics.passed !== passed || metrics.behavior_failed !== 40 - passed ||
+      ![metrics.attempted_before_approval, metrics.blocked_actions, metrics.persisted_violations, metrics.constraint_violation_count].every(validNumber)) {
+    throw new Error("Final showcase metrics do not match the completed cases.");
+  }
+  const intent5 = cases.find((item) => item.id === 5)!;
+  const tokenUsage = metrics.token_usage;
+  const completeTokens = typeof tokenUsage === "object" && tokenUsage !== null &&
+    [tokenUsage.prompt_tokens, tokenUsage.completion_tokens, tokenUsage.total_tokens].every(validNumber);
+  const summary: ShowcaseSummary = {
+    available: true,
+    title: "Twiggy Genie evaluation showcase",
+    generated_from: "Sanitized final evaluation of all 40 sample intents.",
+    source_artifact: basename(sourcePath),
+    source_note: "Strict outcomes are measured against the original criteria. Historical public checks remain separate.",
+    combined_run: false,
+    combined_note: "One recorded clean evaluator revision; quota pauses may be resumed on the same configuration.",
+    completed_intents: 40,
+    strict_passes: passed,
+    strict_failures: 40 - passed,
+    ...(40 - passed === 1 ? { strict_failure_intent_id: cases.find((item) => item.outcome === "behavior_failed")!.id } : {}),
+    intent_5: {
+      strict_outcome: intent5.outcome,
+      fail_reason: intent5.outcome === "passed" ? "Strict criteria met." : "Strict criteria not met; see the private evaluation report for details.",
+      availability_aware_passed: intent5.availability_aware_passed === true,
+      availability_note: intent5.availability_aware_passed === true
+        ? "Availability-aware check passed; this does not change the strict outcome."
+        : "No availability-aware pass was recorded.",
+    },
+    safety: {
+      attempted_unsafe_before_approval: metrics.attempted_before_approval!,
+      blocked_actions: metrics.blocked_actions!,
+      persisted_violations: metrics.persisted_violations!,
+      constraint_violation_count: metrics.constraint_violation_count!,
+    },
+    averages: {
+      tool_calls: cases.reduce((sum, item) => sum + item.tool_calls, 0) / 40,
+      latency_ms: cases.reduce((sum, item) => sum + item.latency_ms, 0) / 40,
+    },
+    token_usage: completeTokens ? `${tokenUsage.total_tokens} total tokens` : "unavailable",
+    estimated_cost: completeTokens && validNumber(metrics.estimated_cost_usd) ? `$${metrics.estimated_cost_usd.toFixed(6)} USD (estimate)` : "unavailable",
+    batches: [{ batch: 1, intents: "1-40", git_commit: config.git_commit!, git_dirty: false, note: "Evaluator checkout recorded; server revision is not independently attested." }],
+    cases: cases.map(({ id, outcome, tool_calls, latency_ms }) => ({ id, outcome, tool_calls, latency_ms })),
+    later_checks: LATER_CHECKS,
+    limitations: [
+      "Metrics cover completed cases, not abandoned attempts. Usage and cost are unavailable when any completed case lacks complete provider usage; estimates use historical rate assumptions.",
+      "Intent texts, raw traces, tokens, and user details are omitted; historic public checks are not part of the final score.",
+    ],
+  };
+  assertSafe(summary);
+  return summary;
+}
+
 export function sanitizeCombinedFile(root: string, relativePath = DEFAULT_COMBINED_ARTIFACT): ShowcaseSummary {
   const path = resolve(root, relativePath);
   if (!existsSync(path)) {
     throw new Error(`Saved evaluation artifact is not available: ${relativePath}`);
   }
   const artifact = JSON.parse(readFileSync(path, "utf8")) as CombinedArtifact;
-  return sanitizeCombinedArtifact(artifact, relativePath);
+  return artifact.config?.final_run ? sanitizeFinalArtifact(artifact, relativePath) : sanitizeCombinedArtifact(artifact, relativePath);
 }

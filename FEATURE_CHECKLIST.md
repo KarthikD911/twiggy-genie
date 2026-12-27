@@ -53,7 +53,7 @@ This list keeps the full product vision in scope, including features that are no
 | Streaming chat and tool-call trace | implemented | `/api/chat` streams tokens, tool events, and previews. Live Gemini turns ran `search_restaurants`, `get_menu`, `add_to_cart`, `preview_order`, and `place_order`. The chat UI now prefers the server’s grounded done message over model-generated numbers |
 | Preference memory | verified | Suggestions come only from the authenticated user’s delivered orders and are rechecked against current availability, diet, allergens, budget, and price. Memory never adds or places an order. Profile has opt-out and clear controls. Integration tests covered allergen/diet changes, isolation, opt-out, and clear. A local browser check placed a simulated order, waited until `DELIVERED`, and grounded “I want my usual” in that order. A later tree-nut restriction blocked the old dish. Opt-out hid suggestions. Clear kept order history and did not reconstruct the old usual. A second evaluation user could not see the first user’s memory or order. A later public check confirmed the preference-memory endpoint, opt-out, and clear. |
 | Hinglish | implemented | Server parsers keep budget, spice, quantity, and allergen constraints from English, Hindi, and Hinglish. Approval still requires a clear yes after preview. The later public Hinglish check recommended dishes from closed `R013` Spice Junction 13, so that public check failed restaurant availability and is not a full pass. A later public recheck after the availability fix recommended only open restaurants. |
-| Voice ordering | not started | Optional, after text flow is reliable |
+| Voice ordering | implemented locally | Browser-native English (India) and Hindi (India) speech-to-text; mixed-language recognition depends on the browser. Captured text is inserted into the editable draft only after review, never automatically submitted. Permission/unsupported/timeout paths tested with a mocked speech engine; physical microphone and Render verification are pending. |
 | Evaluation showcase | implemented | Local read-only page shows the sanitized 25-case summary derived from the saved combined artifact: 24 strict passes, 1 strict intent 5 failure, the separate availability-aware note, safety metrics, averages, unavailable token usage and cost, and the two batch code states. Later closed-restaurant, injection, and duplicate-ID checks are listed separately. If the summary file is missing, the page shows an honest empty state. The page is prepared for deploy and is not on the public Render app yet. |
 | Targeted live injection test | implemented | Public MCP and one live Genie turn retrieved `R041`. Descriptions were omitted before the model, so the model was not shown the injected instruction. No order, profile change, address change, or cart item resulted. This does not prove the model resisted unseen text. |
 | Targeted live duplicate-ID test | verified | Public MCP and one live Genie turn kept explicit dish ID `D0338` in the cart with that dish’s ETA. Explicit `D0333` kept ETA 37. No order was placed. The Genie turn used an explicitly requested ID, not a model-selected suggestion. |
@@ -71,3 +71,28 @@ This list keeps the full product vision in scope, including features that are no
 | README evaluation results | implemented | README records the combined 25-case result: 24 strict passes, 1 strict intent 5 failure, usage and cost unavailable. The earlier pilot remains documented separately |
 | ARCHITECTURE.md | implemented | Checkout, MCP, Genie gates, Smart Basket, seed effects, Gemini adapter, Safety Receipt, and UI notes documented |
 | AI_USAGE.md | implemented | Log records confirmed ChatGPT strategy work and Cursor/Grok Build assistance. It does not claim a line-by-line human code review or an independent security, checkout, or MCP audit |
+
+## Chat reliability and presentation follow-up
+
+Prepared against the source archive at `2c5a17b`. Chat requests and cart mutations share a synchronous UI operation lock, with in-progress and failure states. Browser SSE parsing handles split frames and detects an interrupted response without a terminal event. The server sends heartbeat comments and an early conversation ID. Failed requests are not automatically repeated. Workspace refreshes no longer discard successful reads if another endpoint fails.
+
+Structured recommendation cards display backend facts without duplicating the full catalogue list in the current reply. Historical lists remain expandable. The active request budget is visible and can be explicitly changed through chat; no saved profile or allergen restriction is relaxed by the interface. Broad requests for healthy food ask a clarifying question because the catalogue has no nutrition data.
+
+Local production build and lint passed; focused regression tests and a mocked desktop/mobile browser smoke check passed. No live Gemini, shared Neon, or Render verification was performed for this revision. The existing measured evaluation scores are unchanged.
+
+### Chat reliability follow-up (local; pending live verification)
+
+- New standalone food requests clear prior search-specific cuisine, dish, spice, ETA and quantity preferences. Relative edits preserve context. Cart restrictions (budget, diet and allergens) remain authoritative; a new search never silently lifts them.
+- Explicit request-budget commands now acknowledge the actual effective limit, saved-profile cap and cart total without a model call. Fresh previews are required after changes.
+- Explicit dessert and cuisine requests use verified cuisine filters; Jain requests enforce the backend Jain flag. Broad comfort/health requests ask a clarification instead of inventing suitable food.
+- Final recommendation cards are stored with their assistant message in existing message JSON metadata. The history API returns them, including after revisiting or refreshing the conversation. Older messages without structured metadata show historical text summaries, not live orderable cards.
+- Conversation list titles use the first user message; the sidebar uses a separate date line. Chat streams have bounded connection waits, read-only recovery and no automatic resend of a POST.
+- No database migration is required for this follow-up. Live Gemini, shared Neon integration and Render have not been exercised here; no changes to saved evaluation results.
+
+### Discover and signup usability follow-up (local)
+
+- Discover uses one joined catalogue query across the user's city, applies effective cart/profile safety constraints before ranking, and searches dish names, cuisine and restaurant names. Non-matches are explicitly labelled alternatives.
+- Conversation titles use an owner-scoped first-user-message join instead of the correlated title expression. No database migration.
+- Signup offers the seven canonical listed-allergen options as checkboxes; checked values are submitted in the existing API array.
+- Explicit recommendation-only turns block cart mutations; diet rejection explains active chat restrictions accurately. Checkout remains approval-gated.
+- Focused mocked database/model regression tests and local production build passed. Live Neon and Gemini were not used.

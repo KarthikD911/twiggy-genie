@@ -133,6 +133,8 @@ async function loadCartView(db: Database, userId: string) {
     request_budget: request.requestBudgetPaise === null ? null : paiseToRupees(request.requestBudgetPaise),
     effective_budget: profile.defaultBudgetPaise === null ? null : paiseToRupees(profile.defaultBudgetPaise),
     request_exclude_allergens: request.requestExcludeAllergens,
+    request_diet: request.requestDiet,
+    effective_diet: profile.diet,
     budget_ok: budgetCheck.allowed,
     delivery_eta_minutes:
       first && address
@@ -177,6 +179,8 @@ export async function addCartItem(db: Database, userId: string, dishId: string, 
   const eligibility = validateDishEligibility(profile, restaurant, dish, {
     savedAllergens: saved.allergens,
     requestAllergens: request.requestExcludeAllergens,
+    savedDiet: saved.diet,
+    requestDiet: request.requestDiet,
   });
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
@@ -265,6 +269,8 @@ export async function updateCartItem(db: Database, userId: string, itemId: strin
   const eligibility = validateDishEligibility(profile, restaurant, dish, {
     savedAllergens: saved.allergens,
     requestAllergens: request.requestExcludeAllergens,
+    savedDiet: saved.diet,
+    requestDiet: request.requestDiet,
   });
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
@@ -317,6 +323,7 @@ export async function replaceCartItem(
   itemId: string,
   dishId: string,
   quantity: number,
+  expectedCartVersion?: number,
 ) {
   const quantityCheck = validateQuantity(quantity);
   if (!quantityCheck.allowed) {
@@ -324,6 +331,9 @@ export async function replaceCartItem(
   }
 
   const cart = await getOrCreateCart(db, userId);
+  if (expectedCartVersion !== undefined && cart.version !== expectedCartVersion) {
+    throw new AppError(409, "CART_VERSION_MISMATCH", "Your cart changed. Review it before switching restaurants.");
+  }
   const itemRows = await db
     .select({
       id: cartItems.id,
@@ -352,6 +362,8 @@ export async function replaceCartItem(
   const eligibility = validateDishEligibility(profile, restaurant, dish, {
     savedAllergens: saved.allergens,
     requestAllergens: request.requestExcludeAllergens,
+    savedDiet: saved.diet,
+    requestDiet: request.requestDiet,
   });
   if (!eligibility.allowed) {
     throw new AppError(409, eligibility.code, eligibility.message, eligibility.details);
@@ -392,6 +404,14 @@ export async function replaceCartItem(
   }
 
   await db.transaction(async (tx) => {
+    // Claim the reviewed version before replacing anything.
+    const updated = await tx.update(carts)
+      .set({ version: cart.version + 1, updatedAt: new Date() })
+      .where(and(eq(carts.id, cart.id), eq(carts.version, cart.version)))
+      .returning({ id: carts.id });
+    if (!updated.length) {
+      throw new AppError(409, "CART_VERSION_MISMATCH", "Your cart changed. Review it before replacing an item.");
+    }
     await tx.delete(cartItems).where(eq(cartItems.id, itemId));
     if (existingReplacement) {
       await tx
@@ -406,10 +426,6 @@ export async function replaceCartItem(
         quantity,
       });
     }
-    await tx
-      .update(carts)
-      .set({ version: cart.version + 1, updatedAt: new Date() })
-      .where(eq(carts.id, cart.id));
   });
   await invalidateUserConfirmations(db, userId);
   return loadCartView(db, userId);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMetrics } from "../../scripts/eval/report.ts";
+import { buildMetrics, mergeUsage, estimateCost } from "../../scripts/eval/report.ts";
 import type { CaseResult } from "../../scripts/eval/types.ts";
 
 function result(overrides: Partial<CaseResult>): CaseResult {
@@ -56,4 +56,13 @@ describe("evaluation reporting", () => {
     expect(metrics.token_usage).toBe("unavailable");
     expect(metrics.estimated_cost_usd).toBe("unavailable");
   });
+});
+
+it("does not count missing usage as zero or price an unknown model", () => {
+  const complete = { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 };
+  expect(mergeUsage([complete, null])).toBe("unavailable");
+  expect(mergeUsage([complete, {}])).toBe("unavailable");
+  expect(mergeUsage([complete, complete])).toEqual({ prompt_tokens: 200, completion_tokens: 100, total_tokens: 300 });
+  expect(estimateCost(complete, "other", "other")).toBe("unavailable");
+  expect(buildMetrics([result({ usage: { prompt_tokens: 2 } })]).token_usage).toBe("unavailable");
 });

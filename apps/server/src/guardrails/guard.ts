@@ -22,6 +22,8 @@ export type GuardProfile = {
 export type AllergenSources = {
   savedAllergens: string[];
   requestAllergens: string[];
+  savedDiet?: Diet;
+  requestDiet?: string | null;
 };
 
 export type GuardDish = {
@@ -88,7 +90,10 @@ export function validateDishEligibility(
   }
 
   if (!dietAllowsDish(profile.diet, dish)) {
-    return deny("DIET_VIOLATION", "This dish does not match the saved dietary profile.", {
+    const requestOnly = sources?.savedDiet && dietAllowsDish(sources.savedDiet, dish);
+    return deny("DIET_VIOLATION", requestOnly
+      ? `This dish does not match the active ${profile.diet} chat dietary restriction.`
+      : "This dish does not match the saved dietary profile.", {
       dish_id: dish.id,
       diet: profile.diet,
       veg_type: dish.vegType as VegType,

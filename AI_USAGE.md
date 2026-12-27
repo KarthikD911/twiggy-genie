@@ -6,7 +6,7 @@ This log records AI assistance on Twiggy Genie. The project was not entirely han
 
 Karthik supplied the competition brief and dataset, chose the project direction, directed the coding work, made the GitHub, Neon, and Render setup decisions, and reviewed the reports and results shared with him.
 
-ChatGPT helped with requirements and dataset analysis, project strategy, the master prompt, phased guidance, evaluation review, and deployment guidance. Its assessments of the implementation were based on the reports Karthik shared. ChatGPT did not independently inspect the code on Karthik’s Mac.
+ChatGPT helped with requirements and dataset analysis, project strategy, the master prompt, phased guidance, evaluation review, and deployment guidance. Earlier assessments were based on the reports Karthik shared. After switching from Cursor, ChatGPT inspected the uploaded source archive directly and assisted with chat reliability, UI refinement, and regression tests. It did not access Karthik’s Mac directly.
 
 Cursor/Grok Build assisted substantially with implementation, tests, documentation, evaluation runs, Git preparation, and deployment checks.
 
@@ -24,6 +24,8 @@ The public check on `https://twiggy-genie-mv4l.onrender.com` verified the wordin
 
 Karthik directed the work and reviewed the shared reports. Cursor/Grok Build produced a substantial share of the code, tests, and documentation. The security, checkout, and MCP implementation has not been independently audited, and Karthik did not independently run every test.
 
-The evaluation showcase is prepared locally and has not yet been deployed or verified on Render.
+A later public deployment check reported that the evaluation showcase was available on Render. The latest frontend changes have not been independently verified on Render.
 
-Remaining unfinished work includes the remaining 15 sample intents, voice, and deploying the evaluation showcase.
+Remaining unfinished work includes the remaining 15 sample intents and final acceptance and deployment checks. ChatGPT also assisted with browser-native voice input and mocked speech-recognition tests; physical microphone behavior has not yet been verified.
+
+ChatGPT also assisted with the later chat-reliability code changes and local verification. This includes investigation of stale search filters, request-budget command handling, history presentation and interrupted-stream recovery. Live model/database verification of this follow-up remains separate from local tests.

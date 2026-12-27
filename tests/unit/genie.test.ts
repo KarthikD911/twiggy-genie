@@ -10,6 +10,13 @@ import { scoreDish } from "../../apps/server/src/commerce/smart-basket.ts";
 import { sanitizeToolPayload, wrapUntrustedToolResult } from "../../apps/server/src/genie/untrusted.ts";
 
 describe("Genie approval classifier", () => {
+  it("never treats questions or new suggestions as checkout approval", () => {
+    for (const message of ["Yes, show me desserts", "Can you confirm the price?", "Do I need to approve?", "हाँ, कुछ और दिखाओ", "Yes?", "Yes, find me a dosa"]) {
+      expect(classifyApproval(message).kind).not.toBe("approve");
+    }
+    expect(classifyApproval("Yes, I approve. Place this simulated order now.").kind).toBe("approve");
+    expect(classifyApproval("Confirm the simulated order.").kind).toBe("approve");
+  });
   it("accepts clear approval and rejects modified or negative replies", () => {
     expect(classifyApproval("Yes, place the order.").kind).toBe("approve");
     expect(classifyApproval("Haan, order kar do.").kind).toBe("approve");

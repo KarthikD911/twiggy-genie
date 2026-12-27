@@ -71,6 +71,29 @@ describe.skipIf(!hasDatabase)("auth, isolation, and cart guardrails", () => {
     expect(added.body.total).toBe(343);
   });
 
+  it("replaces a reviewed single-restaurant cart, rejects stale versions and preserves safety", async () => {
+    const token = await signup(`switch-${Date.now()}@example.invalid`, "veg", ["peanut"], 500);
+    const auth = `Bearer ${token}`;
+    const added = await request(app).post("/api/cart/items").set("Authorization", auth).send({ dish_id: "D0001", quantity: 1 });
+    expect(added.status).toBe(201);
+    const path = `/api/cart/items/${added.body.items[0].id}/replace`;
+    const replace = (dish_id: string, expected_cart_version: number) => request(app).post(path).set("Authorization", auth).send({ dish_id, quantity: 1, expected_cart_version });
+    const stale = await replace("D0453", added.body.version - 1);
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toBe("CART_VERSION_MISMATCH");
+    const unsafe = await replace("D0010", added.body.version);
+    expect(unsafe.status).toBe(409);
+    expect(unsafe.body.error).toBe("ALLERGEN_CONFLICT");
+    const unchanged = await request(app).get("/api/cart").set("Authorization", auth);
+    expect(unchanged.body.items[0].dish_id).toBe("D0001");
+    const switched = await replace("D0453", added.body.version);
+    expect(switched.status).toBe(200);
+    expect(switched.body.items).toHaveLength(1);
+    expect(switched.body.items[0].dish_id).toBe("D0453");
+    expect(switched.body.total).toBe(228);
+    expect(switched.body.version).toBeGreaterThan(added.body.version);
+  });
+
   it("blocks diet, allergen, closed-restaurant, quantity, and budget violations", async () => {
     const vegToken = await signup(`guard-veg-${Date.now()}@example.invalid`, "veg", ["peanuts"], 300);
     const jainToken = await signup(`guard-jain-${Date.now()}@example.invalid`, "jain", [], 500);

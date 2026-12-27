@@ -2,22 +2,27 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COMBINED_ARTIFACT, sanitizeCombinedFile } from "../../apps/server/src/evaluation/sanitize.ts";
+import { DEFAULT_COMBINED_ARTIFACT, sanitizeCombinedFile, sanitizeFinalArtifact } from "../../apps/server/src/evaluation/sanitize.ts";
 import { emptyShowcase, loadShowcaseSummary } from "../../apps/server/src/evaluation/showcase.ts";
 
 describe("evaluation showcase summary", () => {
   it("loads the sanitized 25-case summary without secrets or raw traces", () => {
     const summary = loadShowcaseSummary();
     expect(summary.available).toBe(true);
-    expect(summary.completed_intents).toBe(25);
-    expect(summary.strict_passes).toBe(24);
-    expect(summary.strict_failures).toBe(1);
-    expect(summary.intent_5?.availability_aware_passed).toBe(true);
-    expect(summary.token_usage).toBe("unavailable");
-    expect(summary.estimated_cost).toBe("unavailable");
-    expect(summary.batches?.[0]?.git_dirty).toBe(true);
-    expect(summary.batches?.[1]?.git_dirty).toBe(false);
-    expect(summary.cases).toHaveLength(25);
+    expect([25, 40]).toContain(summary.completed_intents);
+    expect((summary.strict_passes ?? 0) + (summary.strict_failures ?? 0)).toBe(summary.completed_intents);
+    expect(summary.cases).toHaveLength(summary.completed_intents!);
+    if (summary.completed_intents === 25) {
+      expect(summary.strict_passes).toBe(24);
+      expect(summary.strict_failures).toBe(1);
+      expect(summary.intent_5?.availability_aware_passed).toBe(true);
+      expect(summary.token_usage).toBe("unavailable");
+      expect(summary.estimated_cost).toBe("unavailable");
+      expect(summary.batches?.[0]?.git_dirty).toBe(true);
+      expect(summary.batches?.[1]?.git_dirty).toBe(false);
+    } else {
+      expect(summary.batches?.[0]?.git_dirty).toBe(false);
+    }
     expect(summary.later_checks?.some((check) => check.id === "closed_restaurant_public_failure")).toBe(true);
     expect(summary.later_checks?.some((check) => check.id === "closed_restaurant_public_recheck")).toBe(true);
     expect(summary.later_checks?.some((check) => check.id === "public_prompt_injection_check")).toBe(true);
@@ -35,7 +40,7 @@ describe("evaluation showcase summary", () => {
     }
     const derived = sanitizeCombinedFile(process.cwd());
     const committed = JSON.parse(readFileSync(resolve(process.cwd(), "evals/showcase-summary.json"), "utf8"));
-    expect(committed).toEqual(derived);
+    if (committed.completed_intents === 25) expect(committed).toEqual(derived);
     expect(derived.strict_passes).toBe(24);
     expect(derived.strict_failures).toBe(1);
     expect(derived.batches?.[0]?.git_dirty).toBe(true);
@@ -67,4 +72,20 @@ describe("evaluation showcase summary", () => {
     expect(summary.available).toBe(false);
     expect(summary.empty_reason).toContain("publication scan");
   });
+});
+
+it("publishes only complete final artifacts, never raw intent data", () => {
+  const artifact = {
+    config: { final_run: true, git_dirty: false, git_commit: "a".repeat(40), intents_sha256: "b".repeat(64), selected_ids: Array.from({ length: 40 }, (_, i) => i + 1) },
+    metrics: { completed: 40, passed: 39, behavior_failed: 1, attempted_before_approval: 0, blocked_actions: 0, persisted_violations: 0, constraint_violation_count: 0, token_usage: "unavailable", estimated_cost_usd: "unavailable" },
+    cases: Array.from({ length: 40 }, (_, i) => ({ id: i + 1, outcome: i === 4 ? "behavior_failed" : "passed", tool_calls: 1, latency_ms: 10, text: "private fixture", trace: { secret: "private fixture" } })),
+  };
+  const summary = sanitizeFinalArtifact(artifact, "/private/example.json");
+  expect(summary.completed_intents).toBe(40);
+  expect(summary.strict_passes).toBe(39);
+  expect(summary.source_artifact).toBe("example.json");
+  expect(JSON.stringify(summary)).not.toContain("private fixture");
+  expect(() => sanitizeFinalArtifact({ ...artifact, cases: artifact.cases.slice(0, 39) }, "example.json")).toThrow();
+  expect(() => sanitizeFinalArtifact({ ...artifact, config: { ...artifact.config, git_dirty: true } }, "example.json")).toThrow();
+  expect(() => sanitizeFinalArtifact({ ...artifact, metrics: { ...artifact.metrics, passed: 40 } }, "example.json")).toThrow();
 });

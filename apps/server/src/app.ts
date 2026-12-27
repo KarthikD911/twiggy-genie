@@ -15,6 +15,7 @@ import {
   preferenceMemoryPatchSchema,
   previewOrderSchema,
   profilePatchSchema,
+  requestConstraintsPatchSchema,
   replaceCartItemSchema,
   restaurantSearchQuerySchema,
   signupBodySchema,
@@ -26,6 +27,7 @@ import { confirmBudgetIncrease, requestBudgetIncrease } from "./auth/budget.js";
 import { login, logout, signup, createEvalUser } from "./auth/service.js";
 import { getProfile, updateProfile } from "./auth/profile.js";
 import { addCartItem, removeCartItem, replaceCartItem, updateCartItem, viewCart } from "./commerce/cart.js";
+import { updateRequestConstraints } from "./commerce/cart-constraints.js";
 import { getMenu } from "./commerce/menu.js";
 import { cancelOrder, getSafetyReceipt, listOrders, placeOrder, previewOrder, trackOrder } from "./commerce/orders.js";
 import {
@@ -277,6 +279,17 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
     }
   });
 
+  app.patch("/api/cart/request-constraints", requireAuth, async (req: AuthedRequest, res, next) => {
+    try {
+      const body = parseBody(requestConstraintsPatchSchema, req.body ?? {});
+      const db = requireDatabase(database.db);
+      await updateRequestConstraints(db, req.user!.id, body);
+      res.json(await viewCart(db, req.user!.id));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post("/api/cart/items", requireAuth, async (req: AuthedRequest, res, next) => {
     try {
       const body = parseBody(addCartItemSchema, req.body);
@@ -310,7 +323,7 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
     try {
       const body = parseBody(replaceCartItemSchema, req.body);
       const db = requireDatabase(database.db);
-      res.json(await replaceCartItem(db, req.user!.id, String(req.params.id), body.dish_id, body.quantity));
+      res.json(await replaceCartItem(db, req.user!.id, String(req.params.id), body.dish_id, body.quantity, body.expected_cart_version));
     } catch (error) {
       next(error);
     }
@@ -437,6 +450,9 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
           role: row.role,
           content: row.content,
           created_at: row.createdAt.toISOString(),
+          recommendations: row.role === "assistant" && row.toolActivity && typeof row.toolActivity === "object"
+            && "recommendations" in row.toolActivity && Array.isArray(row.toolActivity.recommendations)
+            ? row.toolActivity.recommendations : undefined,
         })),
       });
     } catch (error) {
@@ -444,20 +460,37 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
     }
   });
 
+  const activeChatUsers = new Set<string>();
   app.post("/api/chat", requireAuth, async (req: AuthedRequest, res, next) => {
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let lockedUser: string | undefined;
+    const stopHeartbeat = () => {
+      if (heartbeat) clearInterval(heartbeat);
+    };
+    res.once("close", stopHeartbeat);
     try {
       const body = parseBody(chatBodySchema, req.body ?? {});
       const db = requireDatabase(database.db);
       if (body.conversation_id) {
         await getOrCreateConversation(db, req.user!.id, body.conversation_id);
       }
+      const userId = req.user!.id;
+      if (activeChatUsers.has(userId)) throw new AppError(409, "CHAT_IN_PROGRESS", "Genie is still working on your previous request. Wait or reopen the conversation before sending another message.");
+      activeChatUsers.add(userId);
+      lockedUser = userId;
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders?.();
 
+      // Keep the stream alive during model/tool waits and proxy idle periods.
+      heartbeat = setInterval(() => {
+        if (!res.destroyed && !res.writableEnded) res.write(": heartbeat\n\n");
+      }, 15_000);
+
       const emit = (event: GenieEvent) => {
+        if (res.destroyed || res.writableEnded) return;
         res.write(`event: ${event.type}\n`);
         res.write(`data: ${JSON.stringify(event)}\n\n`);
       };
@@ -474,6 +507,7 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
       });
       res.end();
     } catch (error) {
+      if (res.destroyed || res.writableEnded) return;
       if (!res.headersSent) {
         next(error);
         return;
@@ -482,6 +516,9 @@ export async function createApp(options?: { llmProvider?: LlmProvider }) {
       res.write(`event: error\n`);
       res.write(`data: ${JSON.stringify({ type: "error", error: "CHAT_FAILED", message })}\n\n`);
       res.end();
+    } finally {
+      stopHeartbeat();
+      if (lockedUser) activeChatUsers.delete(lockedUser);
     }
   });
 

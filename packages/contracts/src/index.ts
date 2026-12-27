@@ -110,6 +110,15 @@ export const profilePatchSchema = z.object({
   budget: z.number().positive().max(100000).nullable().optional(),
 });
 
+// Only authenticated customer settings can explicitly replace temporary restrictions.
+export const requestConstraintsPatchSchema = z.object({
+  version: z.number().int().positive(),
+  diet: z.enum(DIET_VALUES).nullable().optional(),
+  budget: z.number().positive().max(100000).nullable().optional(),
+  exclude_allergens: z.array(z.enum(CANONICAL_ALLERGENS)).optional(),
+}).strict().refine((value) => value.diet !== undefined || value.budget !== undefined || value.exclude_allergens !== undefined,
+  "Choose at least one request setting to update.");
+
 export const addCartItemSchema = z.object({
   dish_id: z.string().trim().min(1),
   quantity: z.number().int().positive().max(20).default(1),
@@ -124,6 +133,7 @@ export const updateCartItemSchema = z.object({
 });
 
 export const replaceCartItemSchema = z.object({
+  expected_cart_version: z.number().int().positive().optional(),
   dish_id: z.string().trim().min(1),
   quantity: z.number().int().positive().max(20).default(1),
 });

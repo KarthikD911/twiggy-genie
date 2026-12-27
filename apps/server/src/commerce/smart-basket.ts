@@ -1,7 +1,5 @@
 import type { Database } from "@twiggy/database";
-import { getProfile } from "../auth/profile.js";
-import { AppError } from "../errors.js";
-import { getMenu, searchRestaurantsForUser } from "./menu.js";
+import { getSmartBasketCatalogue } from "./menu.js";
 
 export type SmartBasketWeights = {
   relevance: number;
@@ -65,19 +63,71 @@ function readWeights(): SmartBasketWeights {
   };
 }
 
+type SearchDish = Pick<RankedDish, "dish_id" | "name" | "cuisine" | "restaurant_name" | "restaurant_id">;
+
+// Normalize only search terms, never safety filters or catalogue identities.
+function normalizeSearch(value: string): string {
+  return value.normalize("NFKC").toLowerCase()
+    .replace(/\b(?:biriyani|biriani|biryanis)\b/g, "biryani")
+    .replace(/\b(?:dosha|dhosa|dosas)\b/g, "dosa")
+    .replace(/\b(?:panner|panir)\b/g, "paneer")
+    .replace(/\b(?:noodels|noodls|noodle)\b/g, "noodles")
+    .replace(/\b(?:idly|idlee|idlis)\b/g, "idli")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
+}
+
+const phrase = (text: string, term: string) => Boolean(term) && ` ${text} `.includes(` ${term} `);
+const knownCuisines = new Set(["north indian", "south indian", "street food", "seafood", "healthy"]);
+const foodFamilies: Record<string, RegExp> = {
+  chaat: /\b(?:chaat|bhel puri|pani puri)\b/,
+  chinese: /\b(?:chilli paneer|fried rice|kung pao chicken|hakka noodles|manchurian)\b/,
+  dessert: /\b(?:brownie|fruit custard|gulab jamun|peanut chikki|rasmalai)\b/,
+};
+
+// Relevance is an eligibility gate, not just a scoring preference. Bare food
+// queries cannot match restaurant names; restaurant browsing is explicit (or
+// a full restaurant name/ID).
+export function basketSearchRelevance(dish: SearchDish, rawQuery?: string): number {
+  const raw = rawQuery?.trim() ?? "";
+  if (!raw) return 0.6;
+  const restaurant = normalizeSearch(dish.restaurant_name);
+  const id = normalizeSearch(dish.restaurant_id);
+  const explicitRestaurant = raw.match(/^restaurant\s*:\s*(.+)$/i);
+  if (explicitRestaurant) {
+    const term = normalizeSearch(explicitRestaurant[1]!);
+    return term && (term === id || phrase(restaurant, term)) ? 0.9 : 0;
+  }
+  const normalized = normalizeSearch(raw);
+  const term = normalized === "street food" ? normalized : normalized.replace(/\s+(?:food|dishes)$/, "");
+  if (!term) return 0;
+  const name = normalizeSearch(dish.name);
+  const baseName = normalizeSearch(dish.name.replace(/\s*\([^)]*\)\s*$/, ""));
+  if (name === term || baseName === term) return 1;
+  if (phrase(name, term)) return 0.95;
+  // Match all requested words in order, allowing intervening menu words
+  // (e.g. "veg biryani" → "Veg Dum Biryani"), not arbitrary partial hits.
+  const terms = term.split(" ");
+  const nameWords = name.split(" ");
+  let matched = 0;
+  for (const word of nameWords) if (word === terms[matched]) matched += 1;
+  if (terms.length > 1 && matched === terms.length) return 0.9;
+  const family = foodFamilies[term === "desserts" ? "dessert" : term];
+  if (family instanceof RegExp) return family.test(name) ? 0.85 : 0;
+  if (knownCuisines.has(term)) return normalizeSearch(dish.cuisine) === term ? 0.85 : 0;
+  // Require a complete name or exact ID for implicit restaurant lookup.
+  if (term === restaurant || term === id) return 0.9;
+  return 0;
+}
+
 export function scoreDish(
   dish: Omit<RankedDish, "score" | "explanation">,
   request: SmartBasketRequest,
   budgetRupees: number | null,
   weights = readWeights(),
 ): { score: number; explanation: string } {
-  const query = request.query?.trim().toLowerCase() ?? "";
-  const cuisine = request.cuisine?.trim().toLowerCase() ?? "";
-  let relevance = 0.4;
-  if (query && dish.name.toLowerCase().includes(query)) relevance = 1;
-  else if (query && dish.cuisine.toLowerCase().includes(query)) relevance = 0.7;
-  else if (cuisine && dish.cuisine.toLowerCase() === cuisine) relevance = 0.85;
-  else if (!query && !cuisine) relevance = 0.6;
+  const relevance = request.query?.trim()
+    ? basketSearchRelevance(dish, request.query)
+    : request.cuisine?.trim() ? 0.85 : 0.6;
 
   const rating = clamp(((dish.rating + dish.restaurant_rating) / 2) / 5);
   const etaLimit = request.max_eta_minutes ?? 60;
@@ -118,87 +168,18 @@ export async function recommendSmartBasket(
   userId: string,
   request: SmartBasketRequest,
 ) {
-  const profile = await getProfile(db, userId);
+  const catalogue = await getSmartBasketCatalogue(db, userId, request);
   const quantity = request.quantity ?? 1;
-  const budgetRupees =
-    request.budget !== undefined
-      ? Math.min(request.budget, profile.budget ?? request.budget)
-      : profile.budget;
-
-  const search = await searchRestaurantsForUser(db, userId, {
-    q: undefined,
-    city: profile.city as never,
-    cuisine: request.cuisine,
-    is_open: true,
-    limit: 20,
-    offset: 0,
-    max_price: request.max_price,
-    budget: budgetRupees ?? undefined,
-    max_eta_minutes: request.max_eta_minutes,
-    min_spice_level: request.min_spice_level,
-    max_spice_level: request.max_spice_level,
-    quantity,
-  });
-
-  const candidates: Array<Omit<RankedDish, "score" | "explanation">> = [];
-  for (const restaurant of search.restaurants) {
-    let menu;
-    try {
-      menu = await getMenu(db, userId, restaurant.id, {
-        q: request.query,
-        max_price: request.max_price,
-        min_spice_level: request.min_spice_level,
-        max_spice_level: request.max_spice_level,
-        max_eta_minutes: request.max_eta_minutes,
-        limit: 25,
-      });
-    } catch (error) {
-      if (error instanceof AppError && error.code === "ETA_CONSTRAINT_UNMET") {
-        continue;
-      }
-      throw error;
-    }
-    if (!restaurant.is_open) continue;
-    for (const dish of menu.dishes) {
-      const lineTotal = dish.price * quantity;
-      if (budgetRupees !== null && lineTotal > budgetRupees) continue;
-      if (request.max_price !== undefined && dish.price > request.max_price) continue;
-      candidates.push({
-        dish_id: dish.id,
-        name: dish.name,
-        restaurant_id: restaurant.id,
-        restaurant_name: restaurant.name,
-        cuisine: restaurant.cuisine,
-        price: dish.price,
-        rating: dish.rating,
-        restaurant_rating: restaurant.rating,
-        spice_level: dish.spice_level,
-        veg_type: dish.veg_type,
-        jain_friendly: dish.jain_friendly,
-        allergens: dish.allergens,
-        delivery_eta_minutes: dish.delivery_eta_minutes,
-        is_open: true,
-      });
-    }
-  }
-
-  const ranked = candidates
-    .map((dish) => {
-      const scored = scoreDish(dish, request, budgetRupees);
-      return { ...dish, ...scored };
-    })
-    .sort((left, right) => right.score - left.score || left.dish_id.localeCompare(right.dish_id));
-
-  const limit = request.limit ?? 3;
-  const recommendations = ranked.slice(0, limit);
+  const budgetRupees = catalogue.budget;
+  const { recommendations, alternatives } = rankBasketCandidates(catalogue.candidates, request, budgetRupees);
   const exactMatch = recommendations.length > 0;
 
   return {
     exact_match: exactMatch,
-    city: profile.city,
+    city: catalogue.city,
     applied_constraints: {
-      diet: profile.diet,
-      allergens: profile.allergens,
+      diet: catalogue.diet,
+      allergens: catalogue.allergens,
       budget: budgetRupees,
       max_eta_minutes: request.max_eta_minutes ?? null,
       cuisine: request.cuisine ?? null,
@@ -208,15 +189,26 @@ export async function recommendSmartBasket(
     formula: {
       weights: readWeights(),
       tie_breaker: "dish_id ascending",
-      note: "Hard constraints are applied before scoring. Diet and listed allergens are never relaxed.",
+      note: "Hard constraints and query matching are applied before ranking; name relevance takes priority over score. Diet and listed allergens are never relaxed.",
     },
     recommendations,
-    alternatives: exactMatch
-      ? []
-      : ranked.slice(0, limit),
+    alternatives,
     no_match_message: exactMatch
       ? null
-      : "No exact match satisfied the saved diet, allergens, budget, availability, and requested filters. Diet and allergen restrictions were not relaxed.",
+      : "No exact match under your active dietary, allergen, budget and search filters. These restrictions were not relaxed.",
     fees: 0,
   };
+}
+
+export function rankBasketCandidates(candidates: Array<Omit<RankedDish, "score" | "explanation">>, request: SmartBasketRequest, budget: number | null) {
+  const query = request.query?.trim();
+  const eligible = candidates.filter((dish) => dish.is_open === true);
+  const rank = (rows: typeof candidates, prioritizeMatch = false) => rows.map((dish) => ({ ...dish, ...scoreDish(dish, request, budget) }))
+    .sort((a, b) => (prioritizeMatch ? basketSearchRelevance(b, query) - basketSearchRelevance(a, query) : 0)
+      || b.score - a.score || a.dish_id.localeCompare(b.dish_id)).slice(0, request.limit ?? 3);
+  const recommendations = rank(eligible.filter((dish) => basketSearchRelevance(dish, query) > 0), Boolean(query));
+  const alternatives = recommendations.length || !query ? [] : rank(eligible).map((dish) => ({
+    ...dish, explanation: "Other eligible catalogue option, not an exact search match.",
+  }));
+  return { recommendations, alternatives };
 }
