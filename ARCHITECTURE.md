@@ -10,6 +10,37 @@ Twiggy Genie is a TypeScript monorepo:
 
 PostgreSQL is the source of truth for catalogue, users, carts, confirmations, orders, and conversations.
 
+## System diagram
+
+```mermaid
+flowchart TD
+    Web["React web app"] --> API["Express REST / SSE"]
+    API --> Genie["Genie orchestrator"]
+    Genie <--> LLM["Model provider"]
+    Genie --> MCP["Authenticated MCP"]
+    External["External MCP client"] --> MCP
+    API --> Commerce["Commerce services + Genie Guard"]
+    MCP --> Commerce
+    Commerce --> DB[("PostgreSQL / Neon")]
+```
+
+The Vite frontend, REST routes, SSE endpoints and MCP transport share one public HTTPS origin on Render. The model never connects directly to the database.
+
+## Data model
+
+| Tables | Role |
+| --- | --- |
+| `users`, `auth_tokens` | User identity and authenticated bearer sessions |
+| `user_preferences`, `addresses` | Saved restrictions, budget and delivery location |
+| `restaurants`, `dishes` | Original catalogue IDs; dish belongs to restaurant |
+| `carts`, `cart_items` | Owner-scoped active cart, exact dish IDs, quantities, version and request restrictions |
+| `order_confirmations`, `budget_approvals` | Short-lived, user-bound checkout and saved-budget approval stages |
+| `orders`, `order_items`, `order_status_history` | Simulated order, immutable item/price snapshots and status timestamps |
+| `conversations`, `messages` | Owner-scoped chat state and structured recommendation metadata |
+| `audit_events` | Audit records of commerce actions |
+
+A user owns preferences, addresses, cart and orders. Each cart item references a dish; a cart is restricted to one restaurant. An order retains its own item/price snapshot so later catalogue changes do not silently rewrite order history. Memory is derived from delivered orders, subject to the user's memory controls and current safety checks.
+
 ## Trust boundary
 
 The AI proposes. The commerce engine validates. The customer authorizes.
@@ -132,7 +163,7 @@ Existing cart lines still point at dish IDs. Later preview or placement re-reads
 
 The Safety Receipt is built on the server from the current cart, saved profile, active request restrictions, restaurant, address, and confirmation state. Empty carts are `not_evaluated`. Saved allergen and budget checks are separate from request restriction checks, so an empty saved allergen list cannot be shown as a passed chat restriction. The web workspace reads that receipt and the live cart from the API.
 
-Genie conversation restrictions that apply to ordering are copied onto the authenticated user's cart. Cart, MCP, preview, and placement use the stricter applicable budget and the union of saved and request allergen exclusions. An `ALLERGEN_CONFLICT` message says whether the conflict is from the saved profile, the active chat restriction, or both. The permanent profile is not rewritten. Temporary restrictions remain on the cart after items are removed. Later messages and later conversations can add or tighten them. Raising a request budget or removing a request allergen exclusion requires a clear authenticated relaxation message. LLM tool arguments and restaurant descriptions cannot change these cart restrictions. A successful simulated order clears the cart and the temporary restrictions.
+Genie conversation restrictions that apply to ordering are copied onto the authenticated user's cart. Cart, MCP, preview, and placement use the stricter applicable budget and the union of saved and request allergen exclusions. An `ALLERGEN_CONFLICT` message says whether the conflict is from the saved profile, the active chat restriction, or both. The permanent profile is not rewritten. Temporary restrictions remain on the cart after items are removed. Later messages and conversations can add or tighten them. The user can explicitly edit active filters without silently changing saved preferences. Raising a request budget or removing a request allergen exclusion requires an explicit authenticated action. LLM tool arguments and restaurant descriptions cannot change these cart restrictions. A successful simulated order clears the cart and the temporary restrictions.
 
 Genie Connect documents the configured public MCP endpoint, public evaluation-token endpoint, bearer-token auth, required tools, and Inspector setup. Local development instructions stay in a separate section. It is not a full OAuth integration.
 
@@ -148,12 +179,17 @@ Preference memory is derived only from the authenticated user’s delivered simu
 
 ## Evaluation showcase
 
-`GET /api/evaluation/showcase` is a public read-only endpoint. It loads the committed sanitized file `evals/showcase-summary.json`. The 25-case numbers are derived from the saved combined evaluation artifact. Raw traces stay gitignored and are not copied into the Docker image. If the sanitized file is missing, the endpoint returns an honest empty state.
+`GET /api/evaluation/showcase` is a public read-only endpoint. It loads the committed sanitized file `evals/showcase-summary.json`. The final summary contains 40 completed live cases, 39 strict passes (97.5%), one strict failure, zero recorded persisted constraint violations, and unavailable token usage/cost. It records the clean evaluator checkout, not an independently attested server build. Earlier 25-case mixed-revision results are historical. Raw traces stay gitignored and are not copied into the Docker image. If the sanitized file is missing, the endpoint returns an honest empty state.
 
-## Not built yet
+## Trade-offs and limitations
 
-The full 40-case live evaluation remains later work. The scripted provider is for development and automated checks only.
+- **One service, shared commerce engine:** simple deployment and consistent REST/MCP policy enforcement; a provider outage or cold start affects the same service. Catalogue browsing and deterministic checkout do not require a model.
+- **PostgreSQL with transactions:** durable user/cart/order state and atomic placement; requires a database connection and migration discipline.
+- **MCP bearer auth:** straightforward judge and service integration; not OAuth. External MCP clients are responsible for obtaining human consent before invoking placement. Preview IDs are not proof of human consent.
+- **Grounded catalogue over unverified claims:** no fabricated dish, nutrition or guaranteed allergen safety. No-match behavior may reduce strict task score when an expected dish does not exist.
+- **Simulation over real commerce:** no payments or real delivery; ETA is preparation plus simulated travel. SSE/polling show simulated status, not a courier's real-time position.
+- **Live model and evaluation:** provider limits and latency remain; usage/cost unavailable when incomplete. The scripted provider is only for automated checks. Public deployment does not constitute a full security audit.
 
 ## Voice input
 
-The web composer uses browser speech recognition where supported (English India or Hindi India). The browser may process audio through its speech service. The app inserts only reviewed final text into the editable draft; Send uses the existing authenticated chat path and all checkout rules remain unchanged. There is no new audio endpoint or automatic voice approval. Browser microphone acceptance testing is pending.
+The web composer uses browser speech recognition where supported (English India or Hindi India). The browser may process audio through its speech service. The app inserts only reviewed final text into the editable draft; Send uses the existing authenticated chat path and all checkout rules remain unchanged. There is no new audio endpoint or automatic voice approval. The author tested voice locally. Browser support and mixed-language recognition vary; latest public microphone behavior was not independently verified.

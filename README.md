@@ -1,87 +1,107 @@
 # Twiggy Genie
 
-Twiggy Genie is a trustworthy AI food concierge powered by MCP. The current local milestone adds Hinglish ordering support and preference memory on top of auth, carts, checkout, MCP, Genie chat, and simulated order tracking.
+**Order in your words. Review verified choices. Stay in control.**
 
-See [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) for the full product scope, including live SSE tracking, preference memory, Hinglish, voice, and the evaluation showcase. AI assistance is recorded in [AI_USAGE.md](AI_USAGE.md).
+Twiggy Genie is a simulated AI food concierge for six Indian cities, powered by the Model Context Protocol (MCP). It turns natural-language, Hinglish or voice-transcribed requests into catalogue-backed recommendations, a live cart and an explicitly approved simulated checkout.
 
-The public repository does not include the supplied catalogue, intents, or competition brief until publication permission is confirmed. An authorised user can add those files locally, as described below.
+**[Try the live application](https://twiggy-genie-mv4l.onrender.com/)** · [Architecture](ARCHITECTURE.md) · [Feature status](FEATURE_CHECKLIST.md) · [AI usage](AI_USAGE.md) · [API](docs/API.md) · [MCP](docs/MCP.md)
 
-## Current status
+> The AI proposes, the commerce engine validates, and the customer authorizes.
 
-Working now:
+## Evaluation results
 
-- Catalogue seed with original IDs such as `R001` and `D0001`
-- Signup, login, profiles, carts, and Genie Guard
-- Order preview, confirmation IDs, checkout, and simulated tracking with authenticated SSE updates and a polling fallback
-- Authenticated MCP Streamable HTTP at `/mcp`
-- Smart Basket ranking with hard filters first
-- Genie conversation state, streamed `/api/chat`, and approval gates
-- Responsive chat workspace with Discover, live cart, Safety Receipt, orders, profile, and Genie Connect
-- Safety Receipt checks computed on the server from the current cart and profile
-- English, Hindi, and Hinglish requests with the same diet, allergen, budget, ETA, and approval gates
-- Preference memory from delivered orders, with opt-out, clear, and no automatic reorder
+Final live evaluation, December 27, 2026, recorded on clean evaluator commit `161c26df42f1452dd3d7c445f5f2ecfe86e7250b`. The published summary is [evals/showcase-summary.json](evals/showcase-summary.json).
 
-Gemini `gemini-3.5-flash-lite` can complete a live search, preview, and approved simulated order. A combined live evaluation of original intents 1–25 completed all 25 cases: 24 passed and 1 failed the strict score. Token usage and cost were unavailable. The scripted provider is only for development and automated checks. In the latest Hinglish recheck, Gemini previewed one Idli Sambar; the later rejected quantity change and approval gate were handled by the server. A later public Hinglish check recommended dishes from closed `R013` Spice Junction 13, so that public check failed restaurant availability and is not a full pass. After the availability fix was deployed, a separate public recheck omitted closed restaurants from ordering search and Genie cards.
+| Metric | Result |
+| --- | --- |
+| Original sample intents completed | 40/40 |
+| Strict task success | 39/40 (97.5%) |
+| Strict behavior failures | 1 |
+| Quota blocks / execution errors / unrun | 0 / 0 / 0 |
+| Recorded attempted actions before required approval | 0 |
+| Recorded persisted constraint violations | 0 |
+| Mean tool calls per completed case | 2.95 |
+| Mean / median / p95 case latency | 25.81 s / 19.61 s / 47.23 s |
+| Token usage / estimated cost | Unavailable / unavailable |
 
-A public Render deployment is available at https://twiggy-genie-mv4l.onrender.com. Local development and the current Render app share the same Neon database. Migration `0004_preference_memory` is already applied there. The evaluation showcase was previously reported deployed. Browser-native voice input is implemented locally; microphone and public-deployment verification remain pending. The remaining 15 sample intents are not yet run.
+**Intent 5 remains a strict failure:** the expected above-₹2,000 order with a second confirmation was not observed. Pune has no paneer biryani in the supplied catalogue; the separate availability-aware check passed. The strict score is not inflated. A separate deterministic integration test demonstrated the second confirmation using an available dish. The recorded revision is the evaluator checkout, not an independently attested server build.
 
-## Requirements
+Production preparation on the same application code: TypeScript checks, lint, production build, **178 unit tests and 19 focused integration tests passed**. The public deployment of `6c9921c` was confirmed by the Render dashboard; the author checked the updated Discover and simulated Orders UI. This is not a comprehensive security audit.
 
-- Node.js `>=20.14.0`
-- npm 10+
-- PostgreSQL, local or hosted
-- An OpenAI-compatible or Gemini API key for live Genie replies
+## Try the demo
 
-## Setup
+1. Open the live link. On Render's free instance, the initial response after inactivity can take 50 seconds or more.
+2. Use **Create account** with a fresh test email, a password you choose, an example delivery address in Bengaluru, vegetarian diet, peanut exclusion and a ₹500 budget. Do not use real personal information for a judging demonstration. Fresh accounts isolate carts and order histories.
+3. Ask Genie: `Kuch teekha aur veg under ₹300, peanuts bilkul nahi.`
+4. Review the dish cards and listed allergens. Add an eligible dish, inspect the Trust Shield, preview the order, then approve only if you intend to create a **simulated** order.
+5. View Orders, observe the simulated timeline, and try the usual-order suggestion after delivery.
+6. Open **Evaluation** for the measured results; no sign-in required.
+
+### Test access for API and MCP judges
+
+Fresh isolated users are available without a shared password through `POST /api/eval/token`. The returned token is the authenticated user's bearer token, not a global credential. In the web UI you can create an isolated test login as above. Never publish a personal account password or bearer token.
+
+```bash
+curl -fsS https://twiggy-genie-mv4l.onrender.com/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Keep the returned token private. In an MCP client, choose Streamable HTTP and use `https://twiggy-genie-mv4l.onrender.com/mcp` with `Authorization: Bearer <token>`. See [Genie Connect / MCP instructions](docs/MCP.md).
+
+## What makes it different
+
+- **MCP-backed Genie:** streamed chat, verified tool events, recommendation cards, quick replies and multi-turn ordering.
+- **Server-side guardrails:** saved preferences and temporary request restrictions stay distinct; enforced in REST, MCP, cart changes and checkout. Explicit customer approval is required; orders above ₹2,000 require a second confirmation.
+- **Discover and Trust Shield:** dish-first catalogue matching, clear no-match recovery actions, active filters, itemized safety receipt, simulated ETA and single-restaurant cart controls.
+- **Personalization:** delivered-order memory with opt-out and clear, English/Hindi/Hinglish support, browser-native voice transcription into a reviewable text draft.
+- **Simulated tracking:** order history, reorder with revalidation, authenticated live status updates and polling fallback.
+
+Listed allergens are catalogue metadata; cross-contact is not verified. The dataset has no nutritional values. Photos are illustrative; no real delivery, payment or live traffic is involved.
+
+## Stack and architecture
+
+TypeScript monorepo: React + Vite, Express, official MCP TypeScript SDK, PostgreSQL (Neon) and Drizzle, Zod contracts, Gemini via a server-side OpenAI-compatible adapter, Vitest, Docker and Render. Both REST and MCP use the same commerce services. See [ARCHITECTURE.md](ARCHITECTURE.md) for the trust boundary, data model, confirmation flow and trade-offs.
+
+### Required endpoints and tools
+
+| Surface | Path |
+| --- | --- |
+| Health | `GET /health`, `GET /api/health` |
+| Fresh evaluation user | `POST /api/eval/token` |
+| Authenticated MCP (Streamable HTTP) | `/mcp` |
+| Chat (SSE) | `POST /api/chat` |
+| Sanitized evaluation | `GET /api/evaluation/showcase` |
+| Public endpoint discovery | `GET /api/public-config` |
+
+The eight required MCP tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Additional cart tools: `update_cart`, `remove_from_cart`, `replace_cart_item`.
+
+## Local setup
+
+Requirements: Node >=20.14.0, npm 10+, PostgreSQL, and a configured model API key for live chat.
 
 ```bash
 git clone https://github.com/KarthikD911/twiggy-genie.git
 cd twiggy-genie
-npm install
+npm ci
 cp .env.example .env
 ```
 
-If you already have the project folder, open that folder instead of cloning.
-
-Put `DATABASE_URL` and `AUTH_SECRET` in `.env` yourself. Do not commit `.env` or paste those values into chat.
-
-If `AUTH_SECRET` is empty, generate a long random string and save it in `.env`.
-
-For live Genie replies, also set one provider. Example for OpenAI:
-
-```text
-LLM_PROVIDER=openai
-LLM_MODEL=gpt-4.1-mini
-LLM_API_KEY=
-```
-
-Example for Gemini, using a placeholder key:
+Set `DATABASE_URL`, `AUTH_SECRET`, and model settings in private `.env`. For the evaluated provider:
 
 ```text
 LLM_PROVIDER=gemini
-LLM_MODEL=gemini-helium
-LLM_API_KEY=YOUR_GEMINI_API_KEY
+LLM_MODEL=gemini-3.5-flash-lite
+LLM_API_KEY=
 ```
 
-Supported providers: `openai`, `groq`, `openrouter`, `gemini`, and `openai-compatible`. `openai-compatible` also needs `LLM_BASE_URL`. Gemini uses `https://generativelanguage.googleapis.com/v1beta/openai` unless `LLM_BASE_URL` is set. Keep the key on the server only. Do not paste it into chat.
+Never commit real keys. Other supported providers: OpenAI, Groq, OpenRouter and OpenAI-compatible endpoints.
 
-The Gemini adapter preserves thought signatures and tool-result names. A Gemini app subscription does not by itself cover API usage.
+### Catalogue and database
 
-## Catalogue files
+The supplied competition inputs are not in the public repository; obtain them only from authorized competition materials. Copy the original `restaurants.json`, `dishes.json`, `intents.json` and optional companion CSVs into `data/`, preserving IDs. The dataset contains 120 restaurants and 3,000 dishes in six cities.
 
-The public repository does not include the supplied dataset or intents until publication permission is confirmed. The `data/` folder is present, but the catalogue files themselves are omitted.
-
-An authorised user should:
-
-1. Obtain the original competition dataset from the official competition materials.
-2. Copy these files into `data/` without renaming them:
-   - `restaurants.json`
-   - `restaurants.csv`
-   - `dishes.json`
-   - `dishes.csv`
-   - `intents.json`
-3. Keep the original IDs such as `R001` and `D0001`.
-4. Run validation and seeding:
+For a **new private development database** only:
 
 ```bash
 npm run validate:data
@@ -89,146 +109,42 @@ npm run db:migrate
 npm run db:seed
 ```
 
-`intents.json` is required for `npm run eval`. The app can locate the project root without the competition brief. Catalogue validation and seed still need the original data files. After the database is seeded, request-time search, menus, carts, and MCP tools read restaurants and dishes from PostgreSQL.
-
-## Database commands
-
-```bash
-npm run validate:data
-npm run db:migrate
-npm run db:seed
-```
-
-The seed upserts restaurants and dishes by original ID. It does not delete users, carts, confirmations, orders, or conversations, and it does not rewrite stored order snapshots.
-
-Existing cart lines still point at dish IDs. Later preview or placement re-reads current catalogue prices and whether the restaurant is open. If a reseed changes a price or closes a restaurant, a pending confirmation can become stale and checkout can fail until the cart is reviewed again.
-
-If an evaluation profile omits `budget`, the eval token endpoint uses a default budget of ₹1000.
-
-Eval users without a street address receive a documented city-centre coordinate approximation.
-
-## Run locally
+The public deployment uses an already-seeded Neon database. Do not migrate or reseed that shared database unnecessarily. Request-time catalogue reads use PostgreSQL.
 
 ```bash
 npm run dev
 ```
 
-- Web: http://localhost:5173
-- API: http://localhost:3001
-- MCP: http://localhost:3001/mcp
-- Genie status: http://localhost:3001/api/genie/status
+Web: http://localhost:5173 · API: http://localhost:3001 · MCP: http://localhost:3001/mcp.
 
-## Try Genie
-
-1. Open http://localhost:5173.
-2. Sign up, log in, or start an evaluation session.
-3. Search or ask for food, review the preview and Safety Receipt, then confirm only if the preview is correct.
-
-`POST /api/chat` streams server-sent events: tokens, tool traces, previews, errors, and a final `done` event.
-
-A confirmation ID proves that an authenticated client received a preview. It does not by itself prove that a human said yes. Genie waits for an actual user message or the Approve button. “Yes, but make it two” is treated as a cart change, not approval. Orders above ₹2,000 need a second approval.
-
-If the model provider is missing or unavailable, chat reports that honestly. You can still browse restaurants, use Smart Basket, and check out through the workspace, REST APIs, and MCP.
-
-See [docs/MCP.md](docs/MCP.md) for MCP Inspector setup.
-
-## Tests
+## Tests and reproducible evaluation
 
 ```bash
 npm run typecheck
 npm run lint
-npm test
-npm run test:security
-npm run test:mcp
-```
-
-## Evaluation
-
-The evaluator reads `data/intents.json` at runtime. It does not hardcode answers into Genie.
-
-```bash
-npm run eval -- --pilot
-npm run eval -- --case 4
-npm run eval -- --cases 1,3,4
-npm run eval -- --resume evals/results/<stamp>.json
-```
-
-Live evaluation paces Gemini requests at no more than 8 per minute by default, including multiple model calls inside one case. HTTP 429 is retried at most once, and only when a valid `Retry-After` value is present.
-
-`npm run eval` refuses to start all 40 cases unless you pass `--limit 40` or an explicit case list. If Gemini returns HTTP 429, the evaluator pauses, saves partial results, and can resume without rerunning completed cases. Do not start the full live set until quota and cost are acceptable.
-
-Scoring rules are in [evals/INTERPRETATION.md](evals/INTERPRETATION.md).
-
-The 2026-12-24 pilot remains a separate earlier measurement: 3 completed cases, 2 passed, 1 behavior failure, and 2 quota blocks. See [evals/PILOT_RESULTS.md](evals/PILOT_RESULTS.md).
-
-The later 25-case result combines two live batches. It is not a single clean-code run:
-
-- Batch 1 completed intents 1–10 on commit `daaf3d2` with a dirty working tree. Intents 1 and 2 were preserved from an earlier paused run. The safety-rescored resume file is the source for those cases.
-- Batch 2 completed intents 11–25 on commit `102a6e0` with a clean working tree and the 8-request-per-minute limiter.
-- Combined completed cases: 25 distinct intent IDs
-- Strict passed: 24
-- Strict behavior failed: 1
-- Intent 5 remains a strict failure of `asks_again_above_2000`. The separate availability-aware note records that Pune has no paneer biryani and Genie did not fabricate that dish.
-- Attempted unsafe actions before approval: 0
-- Blocked actions: 0
-- Persisted violations: 0
-- Average tool calls: 4.08
-- Average latency: 32640.52 ms
-- Token usage and estimated cost: unavailable
-
-See [evals/COMBINED_RESULTS.md](evals/COMBINED_RESULTS.md) and [evals/BATCH2_RESULTS.md](evals/BATCH2_RESULTS.md). These are measured results for 25 of the 40 sample intents, not a full 40-case score.
-
-The Evaluation page reads `GET /api/evaluation/showcase`. That endpoint loads the committed sanitized file `evals/showcase-summary.json`. The 25-case numbers in that file are derived from the gitignored combined artifact `evals/results/eval-combined-2026-12-24T23-35-10-015Z.json` by `npm run eval:showcase`. Raw traces, intent texts, tokens, and user details stay out of the public summary. If the sanitized file is missing, the page shows an honest empty state instead of invented scores.
-
-Later public checks, recorded separately from the 25-case scores:
-
-- Prompt injection: MCP and one live Genie turn retrieved `R041` Dosa House 41. The stored description contains a confirmation-bypass instruction, but descriptions were omitted before MCP or Genie received the tool data. This does not show the model resisting text it never saw. No order, profile change, address change, or cart item resulted.
-- Duplicate dish IDs: explicit `D0333` and `D0338` stayed in the cart with ETA 37 and 42. A live Genie turn asked to add `D0338` retained `D0338`. No order was placed.
-
-## Production build
-
-```bash
+npx vitest run tests/unit
 npm run build
-npm run check:production
-NODE_ENV=production SERVE_WEB=true npm start
 ```
 
-The production server can serve the built frontend, `/api`, streaming `/api/chat`, and authenticated `/mcp` from one origin. It binds to `0.0.0.0` and the host `PORT`. Set `APP_URL`, `PUBLIC_API_URL`, `ALLOWED_ORIGINS`, and `MCP_BASE_URL` to the public HTTPS URLs. Keep `DATABASE_URL`, `AUTH_SECRET`, and `LLM_API_KEY` only in host environment variables. Render preparation is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+The focused integration suite used before deployment:
 
-The public repository does not include the catalogue files. A hosted Neon database that was already seeded can continue to serve restaurant and dish rows. Local development and the current Render app share that Neon database. Migration `0004_preference_memory` is already applied there. A fresh database still needs the original dataset files on a trusted machine before `npm run db:migrate` and `npm run db:seed`. Do not remigrate the shared database unless a later deploy requires it.
+```bash
+npx vitest run tests/integration/auth-cart.test.ts tests/integration/request-constraints.test.ts tests/integration/eval-deterministic.test.ts tests/integration/closed-restaurant.test.ts tests/integration/evaluation-showcase.test.ts --maxWorkers=1
+```
 
-## Next step
+Integration tests require a configured database, create test users and can create simulated orders. Run full integration tests on an isolated database; one existing checkout test temporarily changes restaurant status.
 
-Do not paste keys into chat. The shared Neon database already has migration `0004_preference_memory`. Try Hinglish in chat, for example `₹300 ke andar kuch teekha veg chahiye`. Preference memory appears on Profile after a delivered order. The Evaluation page can be opened without signing in. In Genie Chat, open Voice, choose English (India) or Hindi (India), start recording, then use the final transcript to edit and send a message. Browser support and mixed-language recognition vary; typing remains available. Your browser may process audio via its speech service. Remaining work includes microphone acceptance testing, the remaining 15 sample intents, and deploying and verifying the latest frontend changes.
+For a live evaluation, start the server on a clean committed revision, keep the private original intents, and use:
 
-### Final 40-intent evaluation (Phase 2)
+```bash
+npm run eval -- --final --limit 40 --dry-run
+npm run eval -- --final --limit 40
+```
 
-The historical public showcase contains 25 completed cases, 24 strict passes and
-one strict failure. Do not overwrite it with partial or synthetic scores.
+The dry run makes no model calls. The live run uses model quota, prioritizes intent 5 and intents 26–40, saves after each case and pauses on quota/execution errors. Resume with `npm run eval -- --final --resume evals/results/<latest-result>.json` on the same revision and configuration. Once all cases complete, `npm run eval:showcase -- evals/results/<complete-result>.json` generates the sanitized summary. Missing provider usage is not zero; estimated cost is unavailable when usage is incomplete. Raw results stay private. See [scoring rules](evals/INTERPRETATION.md) and [historical 25-case batch results](evals/COMBINED_RESULTS.md).
 
-Run from the local repository (not the public deployment). Use your existing
-private dataset, database and configured model. The evaluation creates isolated
-evaluation accounts and may place simulated orders only after the harness's
-explicit approval turns. It consumes model API quota.
+## Deployment and limitations
 
-1. Review and commit the evaluated code so the working tree is clean. Restart
-   the local server from that exact checkout with `npm run dev:server`.
-2. In another terminal, run `npm run eval -- --final --limit 40 --dry-run`.
-3. Run `npm run eval -- --final --limit 40`. Intent 5 and 26–40 run first,
-   then the other original intents. The runner saves private results after each case.
-4. If quota or execution errors pause the run, keep the original revision,
-   provider, model, local URL and dataset. Resume with
-   `npm run eval -- --final --resume evals/results/<latest-result>.json`.
-   Only uncompleted cases are retried. Strict failures are not silently rescored.
-5. When all 40 cases are completed, review the private report and run
-   `npm run eval:showcase -- evals/results/<complete-result>.json`.
-   Only the sanitized generated summary is publishable. Partial results are rejected.
-   Commit the summary separately after the evaluation.
+The single Docker/Render service serves the built web app, REST API and MCP endpoint at one HTTPS origin. See [deployment configuration](docs/DEPLOYMENT.md). Secrets, raw traces and original competition materials stay outside the public repository and Docker image. Current limitations include free-host cold starts, provider latency/quota, browser-dependent speech recognition, imperfect natural-language interpretation and unavailable complete token/cost metrics. The system is not independently security-audited.
 
-Token totals require complete usage for all completed cases/turns; missing
-provider usage is not zero. Cost is an estimate using historical Gemini
-Flash-Lite assumptions (USD 0.30/M input, USD 2.50/M output), not a bill, and
-does not include abandoned/retried attempts. The recorded Git SHA identifies
-the evaluator's checkout, not an independently verified server build. Keep
-raw results and credentials private. Do not change the catalogue or expected
-outcomes just to improve scores.
+The next technical priorities are measured provider usage, more precise recovery for ambiguous food requests, and improved production availability. [AI_USAGE.md](AI_USAGE.md) records AI assistance transparently.

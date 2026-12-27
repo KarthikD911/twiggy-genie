@@ -1,6 +1,6 @@
 # Deployment plan
 
-This plan prepares a public demo on Render. It does not deploy anything by itself.
+The existing [public demo](https://twiggy-genie-mv4l.onrender.com/) is deployed on Render. The dashboard confirmed application/showcase commit `6c9921c` live on December 27, 2026. These are configuration notes for maintaining the service.
 
 ## Recommended shape
 
@@ -10,7 +10,7 @@ The process binds to `0.0.0.0` and the host-provided `PORT`. Render’s default 
 
 The already-seeded Neon database can supply catalogue rows even though the public repository excludes `restaurants.json`, `dishes.json`, and `intents.json`. Request-time catalogue reads use PostgreSQL. A new empty database still needs migrate and seed from a trusted machine that has the original dataset and `drizzle-kit`.
 
-Local development and the current Render app share that Neon database. Migration `0004_preference_memory` is already applied there. The additive columns were reported as backward-compatible with the deployed `a642ba6` code. Do not run another migration, rollback, or unrelated write against the shared database unless a later deploy actually needs it.
+Local development and the current Render app share that Neon database. Migrations through `0005_cart_request_constraints` were previously applied there; the updated application uses those additive cart columns. Do not run another migration, rollback, or unrelated write against the shared database unless a later deploy actually needs it.
 
 ## Decisions you need to make
 
@@ -25,17 +25,15 @@ Local development and the current Render app share that Neon database. Migration
 1. Run `npm run build` and `npm run check:production` locally.
 2. Confirm the Neon database still has the seeded catalogue.
 3. Create the Render web service only after you choose the account and payment options. Use Docker, `./Dockerfile`, and health check path `/health`. `render.yaml` records the same single-service shape.
-4. Set Render environment variables from `.env.example`. Use the public `https://<service>.onrender.com` origin for `APP_URL`, `PUBLIC_API_URL`, `ALLOWED_ORIGINS`, and `MCP_BASE_URL`. Keep `DATABASE_URL` pointed at the already-seeded Neon database.
+4. Set Render environment variables from `.env.example`. Use the public `https://<service>.onrender.com` origin for `APP_URL`, `PUBLIC_API_URL` and `ALLOWED_ORIGINS`; use `https://<service>.onrender.com/mcp` for `MCP_BASE_URL`. Keep `DATABASE_URL` pointed at the already-seeded Neon database.
 5. Render builds the Dockerfile and starts `npm start`. Do not hardcode `PORT`; Render provides it.
 6. Keep the host health check on `/health` or `/api/health`. Those endpoints return HTTP 503 when the database is not connected.
 7. Verify in a fresh browser: home page, signup, search, cart, streamed chat, preview, and confirmation.
 8. Verify an external MCP client against `https://<public-host>/mcp` with a bearer token.
 9. Keep `.env`, catalogue files, and raw evaluation traces out of the public repository. The Docker image copies only the sanitized `evals/showcase-summary.json` file for the Evaluation page.
 
-## Not verified yet
+## Verified and remaining
 
-- A public HTTPS URL
-- Host health checks
-- Production CORS on a real frontend origin
-- Live Gemini chat on the deployed server
-- MCP Inspector against a public `/mcp` URL
+The author confirmed the latest Render deployment and public updated Discover and simulated Orders pages. Earlier public checks covered health, live Gemini, and authenticated SDK-based MCP. A fresh external MCP tool listing and incognito check on the final release remain useful final submission checks.
+
+The current free instance warns of 50-second-or-longer cold starts after inactivity. Keeping the URL available through January 31 is an ongoing hosting obligation, not a completed verification. Do not assume always-on service or change billing without the owner's decision.

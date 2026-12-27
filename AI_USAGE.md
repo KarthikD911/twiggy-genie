@@ -14,18 +14,12 @@ ChatGPT proposed the wording “the AI proposes, the commerce engine validates, 
 
 ## Verification
 
-The coding agent ran automated tests, browser checks, live Gemini evaluations, and a public deployment check. For this milestone it also ran Hinglish and preference-memory tests and a local browser usual-order check. In the latest live recheck, Gemini previewed one Idli Sambar. The later `haan, lekin do kar do` rejection, cart-state explanation, and refusal to treat that earlier reply as approval were handled by the server.
+Cursor/Grok Build assisted with earlier automated tests, browser checks, live Gemini evaluations, and public checks. After the editor switch, ChatGPT assisted with source-archive patches including chat stability, history, active filter controls, Discover matching, voice transcription, onboarding and consumer UI, and final resumable evaluation tooling. The author applied and tested those patches on his Mac.
 
-Combined live intents 1–25 recorded 24 strict passes and 1 strict failure on intent 5. Batch 1 used commit `daaf3d2` with a dirty tree. Batch 2 used commit `102a6e0` with a clean tree. Token usage and cost were unavailable. Detailed results are in [README.md](README.md) and [evals/COMBINED_RESULTS.md](evals/COMBINED_RESULTS.md).
+On December 27 the author ran the final 40-case live evaluation on clean commit `161c26d`: 39 strict passes, one strict failure, zero recorded persisted violations, mean 2.95 tool calls and 25.81 seconds per case. Complete token usage and cost were unavailable. The author generated the sanitized showcase, committed it as `6c9921c`, ran typecheck, lint, build, 178 unit tests and 19 selected integration tests, pushed and manually deployed on Render. His dashboard screenshot confirmed the deployed SHA and his public screenshots showed Discover and simulated order tracking.
 
-The public check on `https://twiggy-genie-mv4l.onrender.com` verified the wording and SSE milestone. Later public checks covered Hinglish, preference memory, closed-restaurant availability, prompt injection, and duplicate dish IDs. Those later notes are in [FEATURE_CHECKLIST.md](FEATURE_CHECKLIST.md) and [evals/TARGETED_TEST_PLAN.md](evals/TARGETED_TEST_PLAN.md).
+ChatGPT assisted with the submission checklist and documentation update, using these user-reported results. It did not run the actual final live evaluation, access the author's Mac, or independently attest the deployed server.
 
 ## Limitations
 
-Karthik directed the work and reviewed the shared reports. Cursor/Grok Build produced a substantial share of the code, tests, and documentation. The security, checkout, and MCP implementation has not been independently audited, and Karthik did not independently run every test.
-
-A later public deployment check reported that the evaluation showcase was available on Render. The latest frontend changes have not been independently verified on Render.
-
-Remaining unfinished work includes the remaining 15 sample intents and final acceptance and deployment checks. ChatGPT also assisted with browser-native voice input and mocked speech-recognition tests; physical microphone behavior has not yet been verified.
-
-ChatGPT also assisted with the later chat-reliability code changes and local verification. This includes investigation of stale search filters, request-budget command handling, history presentation and interrupted-stream recovery. Live model/database verification of this follow-up remains separate from local tests.
+This project was developed with substantial AI coding assistance rather than written entirely by hand. The author directed and tested the implementation; no claim of independent line-by-line review or comprehensive security audit is made. The historical public injection check omitted the description before it reached the model and does not prove resistance to unseen prompt text. Public UI smoke results are not an exhaustive device/browser/MCP acceptance test.
