@@ -16,7 +16,18 @@ export function VoiceInput({ busy, onUse }: { busy: boolean; onUse: (transcript:
     setOpen(false);
   }
 
-  useEffect(() => () => capture.current?.cancel(), []);
+  useEffect(() => {
+    // Leaving the page or switching tabs must not leave a listening session.
+    const onVisibility = () => { if (document.hidden) close(); };
+    window.addEventListener("pagehide", close);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", close);
+      document.removeEventListener("visibilitychange", onVisibility);
+      capture.current?.cancel();
+      capture.current = null;
+    };
+  }, []);
   useEffect(() => { if (busy) close(); }, [busy]);
 
   function start() {

@@ -57,8 +57,8 @@ export function voiceError(code: string) {
   }
 }
 
-// Each recording owns its handlers and timers. Cancellation detaches callbacks
-// before aborting so late browser events cannot leak into another conversation.
+// Each recording owns its handlers and timers. Cancellation disconnects UI
+// callbacks before aborting so late browser events cannot leak into another conversation.
 export function createVoiceCapture(recognition: VoiceRecognition, language: VoiceLanguage, onState: (state: VoiceState) => void) {
   recognition.lang = language;
   recognition.continuous = false;
@@ -71,7 +71,10 @@ export function createVoiceCapture(recognition: VoiceRecognition, language: Voic
   function detach() {
     closed = true;
     clearTimeout(timer);
-    recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    recognition.onresult = recognition.onerror = recognition.onend = null;
+    // A permission-delayed start may arrive after cancellation. Never resume
+    // the UI; immediately abort that session as well.
+    recognition.onstart = abort;
   }
   function abort() { try { recognition.abort(); } catch { /* recognition may already be closed */ } }
   function finish(message?: string) {
@@ -80,6 +83,8 @@ export function createVoiceCapture(recognition: VoiceRecognition, language: Voic
       ? { status: "ready", final: state.final, interim: "", message }
       : { status: "error", final: "", interim: "", message: message ?? "No speech was captured. Try again or type your request." };
     detach();
+    // Explicitly release the browser session even after a natural end.
+    abort();
     onState(next);
   }
   function stop() {
@@ -87,12 +92,22 @@ export function createVoiceCapture(recognition: VoiceRecognition, language: Voic
     emit({ ...state, status: "finishing" });
     clearTimeout(timer);
     // Wait briefly for final results, then terminate if the browser hangs.
-    timer = setTimeout(() => { finish("Speech recognition stopped before all words were captured."); abort(); }, 4000);
-    try { recognition.stop(); } catch { finish("Voice input could not finish. Review any captured words or try again."); abort(); }
+    timer = setTimeout(() => { finish("Speech recognition stopped before all words were captured."); }, 4000);
+    try { recognition.stop(); } catch { finish("Voice input could not finish. Review any captured words or try again."); }
   }
-  recognition.onstart = () => { if (state.status === "starting") emit({ ...state, status: "listening" }); };
-  recognition.onresult = (event) => emit({ ...state, ...readVoiceResults(event.results) });
-  recognition.onerror = (event) => { finish(voiceError(event.error)); abort(); };
+  recognition.onstart = () => {
+    if (closed) { abort(); return; }
+    if (state.status === "starting") emit({ ...state, status: "listening" });
+  };
+  recognition.onresult = (event) => {
+    if (closed) return;
+    const result = readVoiceResults(event.results);
+    emit({ ...state, ...result });
+    // Single-utterance mode: do not wait for a browser inactivity timeout
+    // once a final utterance is available. Preserve text for explicit review.
+    if (result.final && !result.interim) stop();
+  };
+  recognition.onerror = (event) => finish(voiceError(event.error));
   recognition.onend = () => finish();
   return {
     start() {
@@ -100,9 +115,13 @@ export function createVoiceCapture(recognition: VoiceRecognition, language: Voic
       emit(state);
       timer = setTimeout(stop, 30000);
       try { recognition.start(); }
-      catch { finish("Voice input could not start. Check your browser permissions or type instead."); abort(); }
+      catch { finish("Voice input could not start. Check your browser permissions or type instead."); }
     },
     stop,
-    cancel() { if (!closed) { detach(); abort(); } },
+    cancel() {
+      if (!closed) detach();
+      // Also retry release when a completed transcript is accepted/dismissed.
+      abort();
+    },
   };
 }

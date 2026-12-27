@@ -77,13 +77,38 @@ describe("voice input", () => {
     vi.useFakeTimers();
     const { engine, states, capture } = setup();
     capture.start();
-    engine.onresult?.({ results: [{ isFinal: true, 0: { transcript: "dosa" } }] });
+    engine.onresult?.({ results: [{ isFinal: false, 0: { transcript: "dosa" } }] });
     vi.advanceTimersByTime(30000);
     expect(engine.stop).toHaveBeenCalledOnce();
     expect(states.at(-1)?.status).toBe("finishing");
+    engine.onresult?.({ results: [{ isFinal: true, 0: { transcript: "dosa" } }] });
     vi.advanceTimersByTime(4000);
     expect(engine.abort).toHaveBeenCalledOnce();
     expect(states.at(-1)).toMatchObject({ status: "ready", final: "dosa" });
+  });
+  it("stops promptly on final speech and releases after end and dismissal", () => {
+    const { engine, states, capture } = setup();
+    capture.start();
+    engine.onstart?.();
+    engine.onresult?.({ results: [{ isFinal: true, 0: { transcript: "dosa" } }] });
+    expect(engine.stop).toHaveBeenCalledOnce();
+    expect(states.at(-1)?.status).toBe("finishing");
+    engine.onend?.();
+    expect(engine.abort).toHaveBeenCalledOnce();
+    expect(states.at(-1)).toMatchObject({ status: "ready", final: "dosa" });
+    capture.cancel();
+    expect(engine.abort).toHaveBeenCalledTimes(2);
+    expect(engine.onresult).toBeNull();
+  });
+  it("aborts a queued start that arrives after cancellation", () => {
+    const { engine, states, capture } = setup();
+    capture.start();
+    const lateStart = engine.onstart!;
+    capture.cancel();
+    lateStart();
+    engine.onstart?.();
+    expect(engine.abort).toHaveBeenCalledTimes(3);
+    expect(states).toHaveLength(1);
   });
   it("handles synchronous browser start failures", () => {
     const { engine, states, capture } = setup();
