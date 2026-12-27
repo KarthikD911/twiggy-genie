@@ -1,8 +1,8 @@
-# Deployment readiness
+# Deployment readiness (historical pre-deployment snapshot)
 
-Deployment has not started. Local production configuration is in the repo. No hosting account was created.
+This document preserves the earlier planning state, not current deployment status. The application was subsequently deployed on Render. See the [current deployment guide](../docs/DEPLOYMENT.md) and [README](../README.md). At the time this snapshot was written, deployment had not started and no hosting account had been created.
 
-## Current state
+## State at the time of planning
 
 | Surface | Status | Notes |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ The competition JSON/CSV files stay out of the public repository. Search, menus,
 
 If the current Neon database is the one already seeded with 120 restaurants and 3,000 dishes, a deploy can keep using that database and does not need the catalogue files on the public host. A new empty database still needs a trusted machine that has the original dataset, then `npm run db:migrate` and `npm run db:seed`.
 
-## Remaining blockers before a public demo
+## Blockers recorded at the time of planning
 
 - Choose a host and whether billing is acceptable.
 - Set production secrets on the host, not in git.

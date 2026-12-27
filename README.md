@@ -4,7 +4,7 @@
 
 Twiggy Genie is a simulated AI food concierge for six Indian cities, powered by the Model Context Protocol (MCP). It turns natural-language, Hinglish or voice-transcribed requests into catalogue-backed recommendations, a live cart and an explicitly approved simulated checkout.
 
-**[Try the live application](https://twiggy-genie-mv4l.onrender.com/)** · [Architecture](ARCHITECTURE.md) · [Feature status](FEATURE_CHECKLIST.md) · [AI usage](AI_USAGE.md) · [API](docs/API.md) · [MCP](docs/MCP.md)
+**[Try the live application](https://twiggy-genie-mv4l.onrender.com/)** · [Architecture](ARCHITECTURE.md) · [Feature status](FEATURE_CHECKLIST.md) · [AI usage log](#ai-usage-log-and-authorship) · [API](docs/API.md) · [MCP](docs/MCP.md)
 
 > The AI proposes, the commerce engine validates, and the customer authorizes.
 
@@ -26,7 +26,7 @@ Final live evaluation, December 27, 2026, recorded on clean evaluator commit `16
 
 **Intent 5 remains a strict failure:** the expected above-₹2,000 order with a second confirmation was not observed. Pune has no paneer biryani in the supplied catalogue; the separate availability-aware check passed. The strict score is not inflated. A separate deterministic integration test demonstrated the second confirmation using an available dish. The recorded revision is the evaluator checkout, not an independently attested server build.
 
-Production preparation on the same application code: TypeScript checks, lint, production build, **178 unit tests and 19 focused integration tests passed**. The public deployment of `6c9921c` was confirmed by the Render dashboard; the author checked the updated Discover and simulated Orders UI. This is not a comprehensive security audit.
+Release verification: on the evaluated application revision, the author ran TypeScript checks, lint, production build, **178 unit tests and 19 focused integration tests** successfully. The subsequent voice privacy patch passed 11 focused voice tests, frontend typecheck and targeted lint in the source workspace; the author tested voice locally. Render screenshots showed deployments of `6c9921c` and the later `13f8315` (December 27, 2026). The author checked the public Discover and simulated Orders UI. The 40-case evaluation was not rerun after the frontend-only voice and documentation changes; its recorded revision remains unchanged. These checks are not a comprehensive security audit.
 
 ## Try the demo
 
@@ -147,4 +147,10 @@ The dry run makes no model calls. The live run uses model quota, prioritizes int
 
 The single Docker/Render service serves the built web app, REST API and MCP endpoint at one HTTPS origin. See [deployment configuration](docs/DEPLOYMENT.md). Secrets, raw traces and original competition materials stay outside the public repository and Docker image. Current limitations include free-host cold starts, provider latency/quota, browser-dependent speech recognition, imperfect natural-language interpretation and unavailable complete token/cost metrics. The system is not independently security-audited.
 
-The next technical priorities are measured provider usage, more precise recovery for ambiguous food requests, and improved production availability. [AI_USAGE.md](AI_USAGE.md) records AI assistance transparently.
+The next technical priorities are measured provider usage, more precise recovery for ambiguous food requests, and improved production availability.
+
+## AI usage log and authorship
+
+Karthik Deshmukh directed the project, supplied the competition materials, chose the product and architecture direction, configured GitHub, Neon and Render, applied patches, and tested the application. Cursor/Grok Build provided substantial assistance with implementation, tests, documentation, evaluation runs and deployment checks. ChatGPT assisted with requirements and dataset analysis, planning, source-archive review, implementation patches (including UI, reliability, voice input and evaluation tooling), regression tests and documentation. The design principle “the AI proposes, the commerce engine validates, and the customer authorizes” was developed with ChatGPT assistance.
+
+The project was developed with substantial AI coding assistance, not written entirely by hand. The author ran the final live evaluation and deployment on his own machine; ChatGPT did not independently run that production evaluation or attest the deployed server. The reported scores retain their original provenance and limitations above.

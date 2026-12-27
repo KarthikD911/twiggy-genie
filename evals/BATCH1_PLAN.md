@@ -1,5 +1,7 @@
 # Evaluation batch 1 plan
 
+> Historical evaluation record. The subsequent 40-case run is summarized in the [README](../README.md#evaluation-results) and the [sanitized showcase](showcase-summary.json). Historical observations and limitations are retained separately.
+
 This plan was written before the live batch started. It does not replace `evals/INTERPRETATION.md`.
 
 ## Goal

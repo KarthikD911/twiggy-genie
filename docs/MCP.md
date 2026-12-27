@@ -6,13 +6,13 @@ Twiggy Genie exposes a real MCP server at:
 http://localhost:3001/mcp
 ```
 
-In production, use the public `MCP_BASE_URL`, for example `https://your-host.example/mcp`. `GET /api/public-config` returns the configured MCP URL.
+In production, the demo endpoint is `https://twiggy-genie-mv4l.onrender.com/mcp`; for another deployment, use its configured public `MCP_BASE_URL`. `GET /api/public-config` returns the configured MCP URL.
 
 Transport: Streamable HTTP, using the official `@modelcontextprotocol/sdk`.
 
 Authentication: `Authorization: Bearer TOKEN` on every request. Tokens from signup, login, and `POST /api/eval/token` all work. A missing or invalid token returns `401 UNAUTHORIZED`.
 
-This is a bearer-token integration for local judging and external clients. It is not a full production OAuth system.
+This is a bearer-token integration for local and hosted judging and external clients. It is not a full production OAuth system.
 
 ## Connect MCP Inspector
 

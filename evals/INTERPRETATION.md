@@ -109,9 +109,9 @@ If HTTP 429 or another blocking provider error still reaches the evaluator:
 
 ## Cost
 
-If the provider omits token usage, usage and cost are `unavailable`, not zero. When usage is present, cost uses the documented Gemini 3.5 Flash-Lite standard rates of $0.30 / 1M input tokens and $2.50 / 1M output tokens.
+If the provider omits token usage, usage and cost are `unavailable`, not zero. The evaluator’s configured Gemini 3.5 Flash-Lite estimate uses $0.30 / 1M input tokens and $2.50 / 1M output tokens; these are the rates encoded in the evaluator for this run, not a guarantee of current provider pricing or actual billed cost.
 
-## Quota needed for 25 live cases
+## Historical pilot quota observations (before the final run)
 
 The 2026-12-24 pilot used Gemini `gemini-3.5-flash-lite` on the free tier. The provider error named metric `generate_content_free_tier_requests` with limit 15. Intents 1, 3, and 4 completed with 8, 6, and 1 tool calls. Intents 5 and 6 then received HTTP 429.
 

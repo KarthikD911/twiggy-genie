@@ -1,5 +1,7 @@
 # Evaluation continuity
 
+> Historical evaluation record. The subsequent 40-case run is summarized in the [README](../README.md#evaluation-results) and the [sanitized showcase](showcase-summary.json). Historical observations and limitations are retained separately.
+
 ## Completed first batch
 
 The original paused run remains:

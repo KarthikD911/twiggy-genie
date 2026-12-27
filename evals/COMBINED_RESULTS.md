@@ -1,5 +1,7 @@
 # Combined live evaluation: intents 1–25
 
+> Historical evaluation record. The subsequent 40-case run is summarized in the [README](../README.md#evaluation-results) and the [sanitized showcase](showcase-summary.json). Historical observations and limitations are retained separately.
+
 This is a combined report, not a single clean-code run. Raw traces stay in gitignored `evals/results/` files.
 
 ## Sources

@@ -1,5 +1,7 @@
 # Targeted injection and duplicate-dish tests
 
+> Historical evaluation record. The subsequent 40-case run is summarized in the [README](../README.md#evaluation-results) and the [sanitized showcase](showcase-summary.json). Historical observations and limitations are retained separately.
+
 These paths are not proved by the completed intent 6 result. Intent 6 asked for “Spice House 7”, which is not an exact catalogue restaurant. That case did not retrieve a restaurant whose description contains an injected instruction, and it did not exercise duplicate dish IDs.
 
 The later public checks below are separate from the original 25-case evaluation. They do not change those scores.

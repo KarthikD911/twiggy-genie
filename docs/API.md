@@ -19,7 +19,7 @@ Authenticated routes require:
 Authorization: Bearer TOKEN
 ```
 
-The server reads the user from the token. A `user_id` in the request body is ignored.
+The server reads the user from the token. Identity is derived from the bearer token, never from a client-supplied `user_id`. Depending on the endpoint, unrecognised fields are ignored or rejected by the request schema.
 
 `PATCH /api/profile` can lower a budget immediately. Raising a budget returns `BUDGET_APPROVAL_REQUIRED` until the two-step approval is confirmed.
 
@@ -97,11 +97,11 @@ Gemini example, with a placeholder key:
 
 ```text
 LLM_PROVIDER=gemini
-LLM_MODEL=gemini-helium
+LLM_MODEL=gemini-3.5-flash-lite
 LLM_API_KEY=YOUR_GEMINI_API_KEY
 ```
 
-`LLM_BASE_URL` may stay empty for Gemini. Live evaluation uses `npm run eval -- --pilot` and scores cart and order state after `/api/chat`. A quota error pauses the run; resume with `npm run eval -- --resume evals/results/<stamp>.json`. The model client defaults to 8 requests per minute and retries HTTP 429 at most once when `Retry-After` is valid.
+`LLM_BASE_URL` may stay empty for Gemini. The final evaluation uses `npm run eval -- --final --limit 40` and scores cart and order state after `/api/chat`. For a paused final run, resume on the same revision and configuration with `npm run eval -- --final --resume evals/results/<stamp>.json`. The earlier `--pilot` mode remains available for small diagnostic runs. The model client defaults to 8 requests per minute and retries HTTP 429 at most once when `Retry-After` is valid.
 
 ## Health and public config
 
