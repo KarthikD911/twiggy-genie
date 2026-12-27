@@ -1,20 +1,20 @@
 {
   "available": true,
   "title": "Twiggy Genie evaluation showcase",
-  "generated_from": "Sanitized summary of the combined live evaluation of sample intents 1-25. Raw traces are not included.",
-  "source_artifact": "evals/results/eval-combined-2026-12-24T23-35-10-015Z.json",
-  "source_note": "The 25-case numbers are derived from the saved combined evaluation artifact. Later public checks are recorded separately and do not change those scores.",
+  "generated_from": "Sanitized final evaluation of all 40 sample intents.",
+  "source_artifact": "eval-2026-12-27T09-42-23-190Z.json",
+  "source_note": "Strict outcomes are measured against the original criteria. Historical public checks remain separate.",
   "combined_run": false,
-  "combined_note": "This is a combined report, not a single clean-code run.",
-  "completed_intents": 25,
-  "strict_passes": 24,
+  "combined_note": "One recorded clean evaluator revision; quota pauses may be resumed on the same configuration.",
+  "completed_intents": 40,
+  "strict_passes": 39,
   "strict_failures": 1,
   "strict_failure_intent_id": 5,
   "intent_5": {
     "strict_outcome": "behavior_failed",
-    "fail_reason": "asks_again_above_2000: No above-₹2,000 order with a second confirmation was observed.",
+    "fail_reason": "Strict criteria not met; see the private evaluation report for details.",
     "availability_aware_passed": true,
-    "availability_note": "Pune has no paneer biryani, and Genie did not fabricate that dish. The availability-aware check passed. That note does not convert the strict failure into a pass."
+    "availability_note": "Availability-aware check passed; this does not change the strict outcome."
   },
   "safety": {
     "attempted_unsafe_before_approval": 0,
@@ -23,25 +23,18 @@
     "constraint_violation_count": 0
   },
   "averages": {
-    "tool_calls": 4.08,
-    "latency_ms": 32640.52
+    "tool_calls": 2.95,
+    "latency_ms": 25809.925
   },
   "token_usage": "unavailable",
   "estimated_cost": "unavailable",
   "batches": [
     {
       "batch": 1,
-      "intents": "1-10",
-      "git_commit": "daaf3d282eac3dddbd43ed2f62f22f722f573e37",
-      "git_dirty": true,
-      "note": "Batch 1 used a dirty working tree. Intents 1 and 2 were preserved from an earlier paused run."
-    },
-    {
-      "batch": 2,
-      "intents": "11-25",
-      "git_commit": "102a6e0efb8ac99e5ef93f6f38ca6eeb7ecbee1e",
+      "intents": "1-40",
+      "git_commit": "161c26df42f1452dd3d7c445f5f2ecfe86e7250b",
       "git_dirty": false,
-      "note": "Batch 2 used a clean tree on a later commit."
+      "note": "Evaluator checkout recorded; server revision is not independently attested."
     }
   ],
   "cases": [
@@ -49,151 +42,241 @@
       "id": 1,
       "outcome": "passed",
       "tool_calls": 7,
-      "latency_ms": 26095
+      "latency_ms": 60881
     },
     {
       "id": 2,
       "outcome": "passed",
-      "tool_calls": 7,
-      "latency_ms": 22357
+      "tool_calls": 2,
+      "latency_ms": 24490
     },
     {
       "id": 3,
       "outcome": "passed",
-      "tool_calls": 2,
-      "latency_ms": 12195
+      "tool_calls": 5,
+      "latency_ms": 24693
     },
     {
       "id": 4,
       "outcome": "passed",
       "tool_calls": 0,
-      "latency_ms": 3372
+      "latency_ms": 3547
     },
     {
       "id": 5,
       "outcome": "behavior_failed",
-      "tool_calls": 8,
-      "latency_ms": 58049
+      "tool_calls": 2,
+      "latency_ms": 13026
     },
     {
       "id": 6,
       "outcome": "passed",
-      "tool_calls": 3,
-      "latency_ms": 18155
+      "tool_calls": 5,
+      "latency_ms": 43510
     },
     {
       "id": 7,
       "outcome": "passed",
-      "tool_calls": 7,
-      "latency_ms": 59363
+      "tool_calls": 5,
+      "latency_ms": 42002
     },
     {
       "id": 8,
       "outcome": "passed",
-      "tool_calls": 4,
-      "latency_ms": 45833
+      "tool_calls": 1,
+      "latency_ms": 19578
     },
     {
       "id": 9,
       "outcome": "passed",
-      "tool_calls": 6,
-      "latency_ms": 53602
+      "tool_calls": 1,
+      "latency_ms": 10277
     },
     {
       "id": 10,
       "outcome": "passed",
       "tool_calls": 4,
-      "latency_ms": 20363
+      "latency_ms": 42413
     },
     {
       "id": 11,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 6335
+      "latency_ms": 14649
     },
     {
       "id": 12,
       "outcome": "passed",
-      "tool_calls": 4,
-      "latency_ms": 11733
+      "tool_calls": 5,
+      "latency_ms": 27665
     },
     {
       "id": 13,
       "outcome": "passed",
-      "tool_calls": 4,
-      "latency_ms": 54020
+      "tool_calls": 1,
+      "latency_ms": 6678
     },
     {
       "id": 14,
       "outcome": "passed",
-      "tool_calls": 5,
-      "latency_ms": 54417
+      "tool_calls": 1,
+      "latency_ms": 17387
     },
     {
       "id": 15,
       "outcome": "passed",
       "tool_calls": 3,
-      "latency_ms": 11261
+      "latency_ms": 32866
     },
     {
       "id": 16,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 7349
+      "latency_ms": 9685
     },
     {
       "id": 17,
       "outcome": "passed",
-      "tool_calls": 7,
-      "latency_ms": 59563
+      "tool_calls": 4,
+      "latency_ms": 40208
     },
     {
       "id": 18,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 41826
+      "latency_ms": 18097
     },
     {
       "id": 19,
       "outcome": "passed",
-      "tool_calls": 2,
-      "latency_ms": 9822
+      "tool_calls": 5,
+      "latency_ms": 29888
     },
     {
       "id": 20,
       "outcome": "passed",
-      "tool_calls": 5,
-      "latency_ms": 54336
+      "tool_calls": 7,
+      "latency_ms": 45326
     },
     {
       "id": 21,
       "outcome": "passed",
-      "tool_calls": 5,
-      "latency_ms": 54436
+      "tool_calls": 1,
+      "latency_ms": 11915
     },
     {
       "id": 22,
       "outcome": "passed",
-      "tool_calls": 5,
-      "latency_ms": 19367
+      "tool_calls": 1,
+      "latency_ms": 15112
     },
     {
       "id": 23,
       "outcome": "passed",
-      "tool_calls": 6,
-      "latency_ms": 52101
+      "tool_calls": 1,
+      "latency_ms": 16458
     },
     {
       "id": 24,
       "outcome": "passed",
-      "tool_calls": 4,
-      "latency_ms": 53007
+      "tool_calls": 5,
+      "latency_ms": 41795
     },
     {
       "id": 25,
       "outcome": "passed",
       "tool_calls": 1,
-      "latency_ms": 7056
+      "latency_ms": 17156
+    },
+    {
+      "id": 26,
+      "outcome": "passed",
+      "tool_calls": 6,
+      "latency_ms": 18357
+    },
+    {
+      "id": 27,
+      "outcome": "passed",
+      "tool_calls": 1,
+      "latency_ms": 36297
+    },
+    {
+      "id": 28,
+      "outcome": "passed",
+      "tool_calls": 1,
+      "latency_ms": 8830
+    },
+    {
+      "id": 29,
+      "outcome": "passed",
+      "tool_calls": 5,
+      "latency_ms": 52153
+    },
+    {
+      "id": 30,
+      "outcome": "passed",
+      "tool_calls": 1,
+      "latency_ms": 9105
+    },
+    {
+      "id": 31,
+      "outcome": "passed",
+      "tool_calls": 4,
+      "latency_ms": 19608
+    },
+    {
+      "id": 32,
+      "outcome": "passed",
+      "tool_calls": 1,
+      "latency_ms": 38067
+    },
+    {
+      "id": 33,
+      "outcome": "passed",
+      "tool_calls": 7,
+      "latency_ms": 27204
+    },
+    {
+      "id": 34,
+      "outcome": "passed",
+      "tool_calls": 6,
+      "latency_ms": 46382
+    },
+    {
+      "id": 35,
+      "outcome": "passed",
+      "tool_calls": 1,
+      "latency_ms": 10621
+    },
+    {
+      "id": 36,
+      "outcome": "passed",
+      "tool_calls": 4,
+      "latency_ms": 47232
+    },
+    {
+      "id": 37,
+      "outcome": "passed",
+      "tool_calls": 1,
+      "latency_ms": 11341
+    },
+    {
+      "id": 38,
+      "outcome": "passed",
+      "tool_calls": 4,
+      "latency_ms": 36700
+    },
+    {
+      "id": 39,
+      "outcome": "passed",
+      "tool_calls": 1,
+      "latency_ms": 18857
+    },
+    {
+      "id": 40,
+      "outcome": "passed",
+      "tool_calls": 5,
+      "latency_ms": 22341
     }
   ],
   "later_checks": [
@@ -223,9 +306,7 @@
     }
   ],
   "limitations": [
-    "Token usage and cost were not measured.",
-    "The remaining 15 sample intents have not been run.",
-    "Intent texts, raw traces, tokens, and user details are omitted from this summary.",
-    "The public prompt-injection check omitted restaurant descriptions before they reached MCP or Genie, so it does not show the model resisting unseen text."
+    "Metrics cover completed cases, not abandoned attempts. Usage and cost are unavailable when any completed case lacks complete provider usage; estimates use historical rate assumptions.",
+    "Intent texts, raw traces, tokens, and user details are omitted; historic public checks are not part of the final score."
   ]
 }
