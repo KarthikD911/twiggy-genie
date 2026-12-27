@@ -1,4 +1,5 @@
 import type { ConversationConstraints } from "./state.js";
+import { normalizeFoodSearch } from "./constraints.js";
 
 export type VerifiedRecommendation = {
   dish_id: string;
@@ -121,8 +122,18 @@ export function recommendationMeetsConstraints(
   ) {
     return false;
   }
-  if (constraints.query && !card.name.toLowerCase().includes(constraints.query.toLowerCase())) {
-    return false;
+  if (constraints.query) {
+    const normalize = (value: string) => normalizeFoodSearch(value).normalize("NFKC").toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const name = normalize(card.name);
+    const query = normalize(constraints.query);
+    const words = query.split(" ");
+    // All requested words must occur in order in the dish name. A
+    // restaurant name or an individual word in a compound is not enough.
+    let matched = 0;
+    for (const word of name.split(" ")) if (word === words[matched]) matched++;
+    const chaatFamily = query === "chaat" && /\b(?:bhel puri|pani puri|chaat)\b/.test(name);
+    if (!query || (matched !== words.length && !chaatFamily)) return false;
   }
   return true;
 }

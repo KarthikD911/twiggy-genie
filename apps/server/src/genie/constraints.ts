@@ -1,5 +1,6 @@
 import type { ConversationConstraints } from "./state.js";
 import {
+  isUsualRequest,
   mentionsFastDelivery,
   normalizeUserText,
   parseBudgetRupees,
@@ -39,6 +40,33 @@ export function isAlternativeRequest(message: string): boolean {
   return /^(?:please\s+)?(?:show|find|suggest|give me)(?: me)?\s+(?:other eligible dishes|other dishes|other meals|alternatives to .+)(?:[.!? ]*)$/i.test(normalizeUserText(message));
 }
 
+// Capture the full named dish, not just a token from FOOD_QUERY. Unknown
+// names are valid search targets too: a failed match must not become a
+// budget-only search. Keep relative requests, settings and memory separate.
+function explicitDishQuery(message: string): string | undefined {
+  const text = normalizeFoodSearch(message).toLowerCase();
+  if (isUsualRequest(text) || isMoreOptionsRequest(text) || isAlternativeRequest(text)) return;
+  const request = /(?:^|[.!?]\s+)(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:find|show|suggest|recommend|get|give|search for|look for)(?: me)?\s+|(?:^|[.!?]\s+)(?:i (?:want|need|would like)|i(?:'m| am) (?:looking for|craving)|i'd like|craving|looking for|what about|how about|try|switch to|do you (?:have|serve)|is there(?: any)?|can i (?:get|have))\s+/i;
+  const match = request.exec(text);
+  if (!match && !FOOD_QUERY.test(text) && !/\b(?:sushi|ramen|tacos?|pasta|lasagna|falafel|shawarma|risotto|steak|dumplings?|bao|pho|burritos?)\b/i.test(text)
+      && !/^(?:[a-z]+\s+){0,4}[a-z]+\s+(?:under|below|within)\s*₹?\s*\d/i.test(text)) return;
+  if (!match && /\b(?:add|order|buy|remove|replace|cart|checkout|approve|confirm|preview|cancel|budget|allergens?|allergic|reset|clear|change|increase|decrease|raise|lower|instead of|make it)\b/i.test(text)) return;
+  if (!match && /^(?:no|without|avoid|not|except)\b/i.test(text)) return;
+
+  let phrase = text.slice(match ? match.index + match[0].length : 0)
+    .split(/\s+(?:(?:under|below|within|less than|up to|at most|for|around)\s*₹?\s*\d|(?:in|within|from|at)\s+|(?:without|excluding|avoid|no)\s+|that (?:arrives|costs)|with (?:no|a budget)|and (?:i am|i'm|no|do not|don't|never)|ke andar)|[.!?,;]/i)[0]!.trim();
+  phrase = phrase.replace(/^(?:(?:a|an|some|any|the|please|options? for|(?:some(?:thing)?|dishes?|food) (?:like|similar to|related to|with)|mujhe|(?:\d+|one|two|three|four)\s+(?:plates?|portions?|servings?)\s+of|vegetarian|non[- ]?vegetarian|non[- ]?veg|jain|eggetarian|healthy|nutritious|light|comforting|comfort|and|quick|fast|cheap|affordable|mild|very spicy|spicy|not spicy)\s+)+/i, "")
+    .replace(/(?:\s+(?:please|chahiye|for me|for (?:one|two|three|four|lunch|dinner|breakfast)|food|dish|dishes|options|recommendations|meal|lunch|dinner|breakfast))+$/i, "").trim();
+  if (!phrase || !/^[a-z][a-z\s'-]*$/i.test(phrase)) return;
+  if (/\b(?:something|anything|more|other|alternatives?|cheaper|faster|less spicy|my usual|menu|restaurant|recommend|orders?|cart|checkout|preview|approval|no|without|avoid|except|budget|filters?|profile|preferences?|saved diet|active diet|safety receipt|allergens?|allergic|chahiye|khana|kuch|teekha|tikha|chatpata|bhook)\b/i.test(phrase)) return;
+  if (/^(?:food|dish|dishes|meal|lunch|dinner|breakfast|desserts?|options?|healthy|comforting|light|spicy|veg|vegetarian|jain|eggetarian|nice|good|tasty|help)$/i.test(phrase)) return;
+  if (CUISINES.some((cuisine) => cuisine.toLowerCase() === phrase)) return;
+  // Bare prose is not a dish name. A recognized dish should occupy the
+  // phrase, or be preceded only by dish-name words, not a sentence.
+  if (!match && /\b(?:i|you|we|have|want|need|show|find|is|are|can|should|what|how|why|when|thanks|thank)\b/i.test(phrase)) return;
+  return phrase.replace(/\b(?:biryanis|dosas|idlis|noodle)\b/g, (word) => ({ biryanis: "biryani", dosas: "dosa", idlis: "idli", noodle: "noodles" })[word] ?? word);
+}
+
 export function isNewFoodRequest(message: string): boolean {
   const text = normalizeFoodSearch(message);
   const newRequest = /\b(find|show|suggest|recommend|give me|looking for|i want|i need|something|chahiye|kuch|bhook lagi)\b/i.test(text) || /कुछ/.test(text) || /^(?:(?:a|some|healthy|comforting|comfort|quick|vegetarian|veg|jain|spicy)\s+)*(?:lunch|dinner|breakfast|dessert|meal|food|chinese food)(?:\s+for me)?(?:\s+(?:under|below|within)\s*₹?\s*\d+)?[.!?]*$/i.test(text);
@@ -47,9 +75,9 @@ export function isNewFoodRequest(message: string): boolean {
   const cuisineOnly = CUISINES.some((name) => new RegExp(`^${name}(?: food| dishes)?[.!?]*$`, "i").test(text));
   const dish = text.match(FOOD_QUERY);
   const bareDish = Boolean(dish && /^(?:(?:a|some|veg|vegetarian|jain|spicy)\s+)*$/i.test(text.slice(0, dish.index)) && /^(?:\s*(?:please|for me|under .+|within .+))?[.!?]*$/i.test(text.slice((dish.index ?? 0) + dish[0].length)));
-  return (newRequest || bareDish || foodSwitch || cuisineOnly) && !relative && (
+  return !relative && (Boolean(explicitDishQuery(text)) || /\b(?:find|show|suggest|recommend|give me|i want)\s+(?:me\s+)?(?:something|anything)\b/i.test(text) || (newRequest || bareDish || foodSwitch || cuisineOnly) && (
     FOOD_QUERY.test(text) || CUISINES.some((name) => text.toLowerCase().includes(name.toLowerCase())) || /\b(desserts?|lunch|dinner|breakfast|meal|food|spicy|jain|veg|vegetarian|chinese|healthy|comfort|south indian|north indian|street food|seafood|teekha|tikha|khana|chatpata|bhook|dessert)\b/i.test(text)
-  );
+  ));
 }
 
 // Follow-up recommendations are read-only too. Explicit cart/order actions
@@ -138,8 +166,9 @@ export function mergeConstraints(
   if (!isAlternativeRequest(message) && /\bdesserts?\b/i.test(searchText)) { next.cuisine = "Desserts"; delete next.mealKind; }
   else if (/\b(lunch|dinner|breakfast|main course)\b/i.test(message)) next.mealKind = "main";
   if (cuisine && !/\bdesserts?\b/i.test(searchText)) next.cuisine = cuisine;
-  if (dishQuery?.[1]) {
-    next.query = dishQuery[1].toLowerCase();
+  const fullQuery = explicitDishQuery(message);
+  if (fullQuery || dishQuery?.[1]) {
+    next.query = fullQuery ?? dishQuery![1]!.toLowerCase();
   }
   if (/\beggetarian\b/i.test(message) && !next.dietHint) next.dietHint = "eggetarian";
   if (/\bveg\b|\bvegetarian\b|\bshakahari\b|शाकाहारी/i.test(message) && !/\bnon[- ]?veg(?:etarian)?\b/i.test(message)) {

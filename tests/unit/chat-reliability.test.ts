@@ -275,6 +275,50 @@ describe("chat reliability", () => {
   const candidate = (id: string, extra = {}) => ({ dish_id: id, name: "Dosa", restaurant_id: "R1", restaurant_name: "Kitchen", cuisine: "South Indian",
     price: 200, rating: 4, restaurant_rating: 4, spice_level: 1, veg_type: "veg", jain_friendly: true, allergens: [], delivery_eta_minutes: 25, is_open: true, ...extra });
 
+  it.each(["Find me sushi under ₹300.", "I want sushi", "What about sushi?", "sushi", "Find chicken sushi", "chicken sushi without peanuts", "mujhe sushi chahiye", "Find me a healthy sushi dinner under ₹300", "Find me quail tacos under ₹300", "Find set dosa under ₹300"])("does not substitute unrelated dishes for %s", async (message) => {
+    mocks.request.requestExcludeAllergens = ["peanut"];
+    mocks.stored.state = { ...emptyConversationState(), constraints: { query: "rice", cuisine: "Chinese", minSpiceLevel: 3 } };
+    mocks.catalogue.mockResolvedValue({ candidates: [
+      candidate("dosa", { name: "Masala Dosa" }),
+      candidate("rice", { name: "Jeera Rice", restaurant_name: "Sushi House" }),
+      candidate("chicken", { name: "Chicken Curry" }),
+    ] });
+    const { result, done } = await turn(message);
+    expect(done?.recommendations).toEqual([]);
+    expect(result.message).toContain("couldn’t find a verified match");
+    const query = message.includes("set dosa") ? "set dosa" : message.includes("quail tacos") ? "quail tacos" : message.includes("chicken sushi") ? "chicken sushi" : "sushi";
+    expect(result.state.constraints).toMatchObject({ query, excludeAllergens: ["peanut"] });
+    expect(result.message).toContain(query);
+    expect(result.state.constraints).not.toHaveProperty("cuisine");
+    expect(mocks.search.mock.calls.some(([name]) => ["add_to_cart", "place_order"].includes(name))).toBe(false);
+  });
+
+  it("can recommend a previously unrecognized dish only if verified and eligible", async () => {
+    mocks.request.requestExcludeAllergens = ["peanut"];
+    mocks.catalogue.mockResolvedValue({ candidates: [
+      candidate("valid", { name: "Avocado Sushi" }), candidate("expensive", { name: "Sushi", price: 301 }),
+      candidate("allergen", { name: "Sushi", allergens: ["peanut"] }), candidate("closed", { name: "Sushi", is_open: false }),
+      candidate("wrong", { name: "Jeera Rice" }),
+    ] });
+    expect((await turn("Find me sushi under ₹300")).done?.recommendations.map(card => card.dish_id)).toEqual(["valid"]);
+  });
+
+  it("keeps a complete named target on follow-up, then permits explicit alternatives or a fresh search", async () => {
+    mocks.catalogue.mockResolvedValue({ candidates: [
+      candidate("dosa", { name: "Masala Dosa" }), candidate("rice", { name: "Jeera Rice" }),
+    ] });
+    expect((await turn("Find sushi under ₹300")).done?.recommendations).toEqual([]);
+    expect((await turn("More options")).done?.recommendations).toEqual([]);
+    expect((await turn("Find dosa")).done?.recommendations.map(card => card.dish_id)).toEqual(["dosa"]);
+    expect((await turn("Show other eligible dishes")).done?.recommendations).toHaveLength(2);
+  });
+
+  it("rejects name substrings and partial compound matches, while accepting genuine menu variations", () => {
+    expect(recommendationMeetsConstraints(candidate("tea", { name: "Steak" }), { query: "tea" })).toBe(false);
+    expect(recommendationMeetsConstraints(candidate("chicken", { name: "Chicken Curry" }), { query: "chicken sushi" })).toBe(false);
+    expect(recommendationMeetsConstraints(candidate("real", { name: "Chicken Dum Biryani (Large)" }), { query: "chicken biryani" })).toBe(true);
+  });
+
   it("recovers zero/mismatched MCP results through the actual eligible catalogue, retaining all hard filters", async () => {
     mocks.request.requestExcludeAllergens = ["peanut"];
     mocks.catalogue.mockResolvedValue({ candidates: [candidate("good"), candidate("bad-budget", { price: 301 }),
